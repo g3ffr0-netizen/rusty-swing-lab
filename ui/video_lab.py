@@ -103,10 +103,10 @@ def _video_biometrics_html() -> str:
 <div class="lab">
   <div class="top-row">
     <div>
-      <div style="font-size:14px;font-weight:800;color:#34D399;">Private Phone Video Biometrics Lab (Zero Upload Wait)</div>
+      <div style="font-size:14px;font-weight:800;color:#34D399;">Private Phone Video Biometrics Lab <span style="font-size:11px;background:#064E3B;color:#A7F3D0;padding:2px 7px;border-radius:999px;margin-left:6px;">v2.1 · Ready</span></div>
       <div style="font-size:11.5px;color:#94A3B8;">Pick any phone MP4/MOV clip. Step frame-by-frame, draw plane/head/leg lines, and export snapshot PNGs.</div>
     </div>
-    <input id="vidInput" type="file" accept="video/*" onchange="loadVideoFile(this)">
+    <input id="vidInput" type="file" accept="video/*">
   </div>
 
   <div class="toolbar">
@@ -117,6 +117,7 @@ def _video_biometrics_html() -> str:
     <button id="vs025" onclick="setVidSpeed(0.25)" class="active">0.25x</button>
     <button id="vs05" onclick="setVidSpeed(0.5)">0.5x</button>
     <button id="vs10" onclick="setVidSpeed(1.0)">1.0x</button>
+    <button id="ctrlBtn" onclick="toggleNativeControls()">Controls</button>
     <span id="timeReadout" style="font-size:11.5px;color:#38BDF8;font-weight:700;margin-left:auto;">0.00 s</span>
   </div>
 
@@ -156,6 +157,7 @@ const cvs = document.getElementById("drawCanvas");
 const ctx = cvs.getContext("2d");
 const seekBar = document.getElementById("seekBar");
 const vidStatus = document.getElementById("vidStatus");
+const vidInput = document.getElementById("vidInput");
 
 let strokes = [];
 let tool = "plane";
@@ -164,7 +166,12 @@ let startPt = null;
 let curPt = null;
 let marks = {};
 let currentObjectUrl = null;
+let currentFile = null;
+let usedDataUrlFallback = false;
+let framePrimed = false;
 let currentSpeed = 0.25;
+
+vidInput.addEventListener("change", () => loadVideoFile(vidInput));
 
 const BM_LABELS = {
   addr: "Mark Address",
@@ -205,8 +212,23 @@ vid.onloadedmetadata = () => {
   seekBar.max = dur > 0 ? dur.toFixed(2) : "1";
   seekBar.value = "0";
   vid.playbackRate = currentSpeed;
-  if (dur > 0.01) {
-    vid.currentTime = 0.001;
+  if (!framePrimed) {
+    framePrimed = true;
+    const playPromise = vid.play();
+    if (playPromise && playPromise.then) {
+      playPromise.then(() => {
+        vid.pause();
+        if (dur > 0.01) vid.currentTime = 0.001;
+        syncCanvasSize();
+        updateReadout();
+      }).catch(() => {
+        if (dur > 0.01) vid.currentTime = 0.001;
+        syncCanvasSize();
+        updateReadout();
+      });
+    } else if (dur > 0.01) {
+      vid.currentTime = 0.001;
+    }
   }
   syncCanvasSize();
   updateReadout();
@@ -216,36 +238,71 @@ vid.onloadeddata = () => {
   syncCanvasSize();
   updateReadout();
   const dur = Number.isFinite(vid.duration) ? vid.duration.toFixed(2) : "?";
-  const fname = (document.getElementById("vidInput").files[0] || {}).name || "clip";
+  const fname = (currentFile && currentFile.name) || "clip";
   setStatus("Loaded: " + fname + " (" + dur + "s) — press Play or drag the scrubber.", false);
 };
 
 vid.ontimeupdate = updateReadout;
 
 vid.onerror = () => {
+  if (!usedDataUrlFallback && currentFile && currentFile.size <= 40 * 1024 * 1024) {
+    usedDataUrlFallback = true;
+    setStatus("Retrying " + currentFile.name + " via fallback reader...", false);
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === "string") {
+        vid.src = reader.result;
+        vid.style.display = "block";
+        document.getElementById("vidPlaceholder").style.display = "none";
+        vid.load();
+      }
+    };
+    reader.onerror = () => {
+      vid.style.display = "none";
+      document.getElementById("vidPlaceholder").style.display = "block";
+      setStatus(
+        "Could not decode this clip inside the telestrator player. Switch to Direct Phone Player (Android/iPhone) above.",
+        true
+      );
+    };
+    reader.readAsDataURL(currentFile);
+    return;
+  }
   vid.style.display = "none";
   document.getElementById("vidPlaceholder").style.display = "block";
   setStatus(
-    "Could not decode this video in this browser (common with iPhone/Android HEVC .MOV clips). Try an H.264 MP4 clip or open in Safari/phone browser.",
+    "Could not decode this video in this browser (common with HEVC .MOV/.MP4 clips). Switch to Direct Phone Player (Android/iPhone) above.",
     true
   );
 };
 
 function loadVideoFile(input) {
-  if (!input.files || !input.files.length) return;
-  const file = input.files[0];
-  if (currentObjectUrl) {
-    URL.revokeObjectURL(currentObjectUrl);
+  try {
+    if (!input.files || !input.files.length) return;
+    const file = input.files[0];
+    currentFile = file;
+    usedDataUrlFallback = false;
+    framePrimed = false;
+    if (currentObjectUrl) {
+      URL.revokeObjectURL(currentObjectUrl);
+    }
+    currentObjectUrl = URL.createObjectURL(file);
+    resetBookmarks();
+    setStatus("Loading " + file.name + "...", false);
+    vid.pause();
+    vid.src = currentObjectUrl;
+    vid.style.display = "block";
+    document.getElementById("vidPlaceholder").style.display = "none";
+    vid.playbackRate = currentSpeed;
+    vid.load();
+  } catch (err) {
+    setStatus("Load error: " + (err && err.message ? err.message : String(err)) + " — try Direct Phone Player above.", true);
   }
-  currentObjectUrl = URL.createObjectURL(file);
-  resetBookmarks();
-  setStatus("Loading " + file.name + "...", false);
-  vid.pause();
-  vid.src = currentObjectUrl;
-  vid.style.display = "block";
-  document.getElementById("vidPlaceholder").style.display = "none";
-  vid.playbackRate = currentSpeed;
-  vid.load();
+}
+
+function toggleNativeControls() {
+  vid.controls = !vid.controls;
+  document.getElementById("ctrlBtn").className = vid.controls ? "active" : "";
 }
 
 function scrubVideo(val) {
@@ -406,11 +463,34 @@ def render_video_lab_tab(profile: B.DominanceProfile, max_level: int) -> None:
         "100% private in your browser — nothing is uploaded to a server. Load a phone clip, scrub in slow-mo, draw shaft/spine lines, and save a snapshot."
     )
 
-    st.iframe(
-        _video_biometrics_html(),
-        height=700,
-        alt="Private phone video swing analyzer with slow-motion controls and telestrator overlay",
+    player_mode = (
+        st.segmented_control(
+            "Video Player Mode",
+            ["Telestrator Slow-Mo Lab", "Direct Phone Player (Android/iPhone)"],
+            default="Telestrator Slow-Mo Lab",
+            key="vid_player_mode",
+        )
+        or "Telestrator Slow-Mo Lab"
     )
+
+    if player_mode == "Telestrator Slow-Mo Lab":
+        st.iframe(
+            _video_biometrics_html(),
+            height=700,
+            alt="Private phone video swing analyzer with slow-motion controls and telestrator overlay",
+        )
+        st.caption("If your phone browser stalls on the telestrator player, switch to **Direct Phone Player (Android/iPhone)** above.")
+    else:
+        up_vid = st.file_uploader(
+            "Choose a swing video from your phone (MP4 / MOV / WEBM)",
+            type=["mp4", "mov", "m4v", "webm"],
+            key="vid_direct_upload",
+        )
+        if up_vid is not None:
+            st.video(up_vid)
+            st.info("Tip: Tap the 3-dot menu on the video player to slow playback speed down to 0.25x or 0.5x.")
+        else:
+            st.info("Select your phone video clip above (for example `1000003441.mp4`) to play it directly.")
 
     with st.container(border=True):
         st.markdown("### ✅ Simple 4-Point Video Self-Check")

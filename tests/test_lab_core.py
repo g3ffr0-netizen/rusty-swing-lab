@@ -107,9 +107,12 @@ class TestIframeHtmlIntegrity(unittest.TestCase):
 
     def test_video_lab_has_loader_scrubber_and_error_handler(self) -> None:
         vid_html = _video_biometrics_html()
+        self.assertIn("v2.1 · Ready", vid_html)
         self.assertIn("function loadVideoFile", vid_html)
         self.assertIn("seekBar", vid_html)
         self.assertIn("vid.onerror", vid_html)
+        self.assertIn("FileReader", vid_html)
+        self.assertIn("toggleNativeControls", vid_html)
 
 
 if __name__ == "__main__":
