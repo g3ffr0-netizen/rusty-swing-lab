@@ -6,6 +6,9 @@ import unittest
 from lab import biometrics as B
 from lab import mental as M
 from lab import short_game as SG
+from ui.mental_builder import _mental_reset_html
+from ui.motion_studio import _man_in_black_html
+from ui.video_lab import _video_biometrics_html
 
 
 class TestBiometrics(unittest.TestCase):
@@ -89,6 +92,24 @@ class TestShortGameEngine(unittest.TestCase):
         p_stats = SG.summarize_putting_session(made=8, attempts=10)
         self.assertEqual(p_stats["make_pct"], 80.0)
         self.assertEqual(p_stats["grade"], "Hot Putter (80%+)")
+
+
+class TestIframeHtmlIntegrity(unittest.TestCase):
+    def test_no_stray_double_braces_in_rendered_html(self) -> None:
+        html_samples = [
+            _man_in_black_html("Right", "Left", "Left"),
+            _mental_reset_html(["1. Target"], ["1. Grip"], "Exhale", "Turn -> Drop -> Post"),
+            _video_biometrics_html(),
+        ]
+        for html_str in html_samples:
+            self.assertNotIn("{{", html_str)
+            self.assertNotIn("}}", html_str)
+
+    def test_video_lab_has_loader_scrubber_and_error_handler(self) -> None:
+        vid_html = _video_biometrics_html()
+        self.assertIn("function loadVideoFile", vid_html)
+        self.assertIn("seekBar", vid_html)
+        self.assertIn("vid.onerror", vid_html)
 
 
 if __name__ == "__main__":

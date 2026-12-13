@@ -81,6 +81,22 @@ def _video_biometrics_html() -> str:
     padding: 24px;
     pointer-events: none;
   }
+  .seek-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .seek-row input[type="range"] {
+    width: 100%;
+    accent-color: #34D399;
+    cursor: pointer;
+  }
+  .vid-status {
+    font-size: 11.5px;
+    color: #94A3B8;
+    min-height: 16px;
+  }
+  .vid-status.err { color: #FBBF24; font-weight: 700; }
 </style>
 </head>
 <body>
@@ -104,9 +120,14 @@ def _video_biometrics_html() -> str:
     <span id="timeReadout" style="font-size:11.5px;color:#38BDF8;font-weight:700;margin-left:auto;">0.00 s</span>
   </div>
 
+  <div class="seek-row">
+    <input id="seekBar" type="range" min="0" max="1" step="0.01" value="0" aria-label="Video timeline scrubber" oninput="scrubVideo(this.value)">
+  </div>
+  <div id="vidStatus" class="vid-status">Select a phone video clip above to begin.</div>
+
   <div class="stage-wrap" id="stageWrap">
     <div id="vidPlaceholder" class="placeholder">Tap <strong>Choose File</strong> above to load a backyard DTL or Face-On clip right from your phone.</div>
-    <video id="swingVid" playsinline muted style="display:none;"></video>
+    <video id="swingVid" playsinline muted preload="auto" style="display:none;"></video>
     <canvas id="drawCanvas"></canvas>
   </div>
 
@@ -133,134 +154,217 @@ def _video_biometrics_html() -> str:
 const vid = document.getElementById("swingVid");
 const cvs = document.getElementById("drawCanvas");
 const ctx = cvs.getContext("2d");
+const seekBar = document.getElementById("seekBar");
+const vidStatus = document.getElementById("vidStatus");
 
 let strokes = [];
 let tool = "plane";
 let drawing = false;
 let startPt = null;
 let curPt = null;
-let marks = {{}};
+let marks = {};
+let currentObjectUrl = null;
+let currentSpeed = 0.25;
 
-function syncCanvasSize() {{
+const BM_LABELS = {
+  addr: "Mark Address",
+  top: "Mark Top",
+  imp: "Mark Impact",
+  ext: "Mark Ext"
+};
+
+function setStatus(msg, isErr) {
+  vidStatus.textContent = msg;
+  vidStatus.className = isErr ? "vid-status err" : "vid-status";
+}
+
+function resetBookmarks() {
+  marks = {};
+  Object.keys(BM_LABELS).forEach(k => {
+    const btn = document.getElementById("bm-" + k);
+    if (btn) {
+      btn.textContent = BM_LABELS[k];
+      btn.className = "";
+    }
+  });
+}
+
+function syncCanvasSize() {
   const rect = cvs.getBoundingClientRect();
-  if (rect.width > 0 && rect.height > 0) {{
+  if (rect.width > 0 && rect.height > 0) {
     cvs.width = rect.width;
     cvs.height = rect.height;
     redraw();
-  }}
-}}
+  }
+}
 
 window.addEventListener("resize", syncCanvasSize);
 
-function loadVideoFile(input) {{
+vid.onloadedmetadata = () => {
+  const dur = Number.isFinite(vid.duration) ? vid.duration : 0;
+  seekBar.max = dur > 0 ? dur.toFixed(2) : "1";
+  seekBar.value = "0";
+  vid.playbackRate = currentSpeed;
+  if (dur > 0.01) {
+    vid.currentTime = 0.001;
+  }
+  syncCanvasSize();
+  updateReadout();
+};
+
+vid.onloadeddata = () => {
+  syncCanvasSize();
+  updateReadout();
+  const dur = Number.isFinite(vid.duration) ? vid.duration.toFixed(2) : "?";
+  const fname = (document.getElementById("vidInput").files[0] || {}).name || "clip";
+  setStatus("Loaded: " + fname + " (" + dur + "s) — press Play or drag the scrubber.", false);
+};
+
+vid.ontimeupdate = updateReadout;
+
+vid.onerror = () => {
+  vid.style.display = "none";
+  document.getElementById("vidPlaceholder").style.display = "block";
+  setStatus(
+    "Could not decode this video in this browser (common with iPhone/Android HEVC .MOV clips). Try an H.264 MP4 clip or open in Safari/phone browser.",
+    true
+  );
+};
+
+function loadVideoFile(input) {
   if (!input.files || !input.files.length) return;
   const file = input.files[0];
-  vid.src = URL.createObjectURL(file);
+  if (currentObjectUrl) {
+    URL.revokeObjectURL(currentObjectUrl);
+  }
+  currentObjectUrl = URL.createObjectURL(file);
+  resetBookmarks();
+  setStatus("Loading " + file.name + "...", false);
+  vid.pause();
+  vid.src = currentObjectUrl;
   vid.style.display = "block";
   document.getElementById("vidPlaceholder").style.display = "none";
-  vid.playbackRate = 0.25;
-  vid.onloadedmetadata = () => {{ syncCanvasSize(); updateReadout(); }};
-  vid.ontimeupdate = updateReadout;
-}}
+  vid.playbackRate = currentSpeed;
+  vid.load();
+}
 
-function toggleVidPlay() {{
+function scrubVideo(val) {
+  if (!vid.src) return;
+  vid.pause();
+  vid.currentTime = parseFloat(val) || 0;
+  updateReadout();
+}
+
+function toggleVidPlay() {
   if (!vid.src) return;
   if (vid.paused) vid.play();
   else vid.pause();
-}}
+}
 
-function stepFrame(dir) {{
+function stepFrame(dir) {
   if (!vid.src) return;
   vid.pause();
-  vid.currentTime = Math.max(0, Math.min(vid.duration || 60, vid.currentTime + dir * (1 / 30)));
+  const dur = Number.isFinite(vid.duration) ? vid.duration : 60;
+  vid.currentTime = Math.max(0, Math.min(dur, vid.currentTime + dir * (1 / 30)));
   updateReadout();
-}}
+}
 
-function setVidSpeed(sp) {{
+function setVidSpeed(sp) {
+  currentSpeed = sp;
   vid.playbackRate = sp;
   ["vs01","vs025","vs05","vs10"].forEach(id => document.getElementById(id).className = "");
   if (sp === 0.1) document.getElementById("vs01").className = "active";
   else if (sp === 0.25) document.getElementById("vs025").className = "active";
   else if (sp === 0.5) document.getElementById("vs05").className = "active";
   else document.getElementById("vs10").className = "active";
-}}
+}
 
-function updateReadout() {{
-  document.getElementById("timeReadout").textContent = (vid.currentTime || 0).toFixed(2) + " s";
-}}
+function updateReadout() {
+  const cur = vid.currentTime || 0;
+  const dur = Number.isFinite(vid.duration) ? vid.duration : 0;
+  document.getElementById("timeReadout").textContent = cur.toFixed(2) + (dur > 0 ? " / " + dur.toFixed(2) + " s" : " s");
+  if (dur > 0) {
+    seekBar.max = dur.toFixed(2);
+    seekBar.value = cur.toFixed(2);
+  }
+}
 
-function setTool(t) {{
+function setTool(t) {
   tool = t;
   ["plane","head","post"].forEach(k => document.getElementById("tool-" + k).className = (k === t ? "active" : ""));
-}}
+}
 
-function ptFromEvt(e) {{
+function ptFromEvt(e) {
   const r = cvs.getBoundingClientRect();
   return [((e.clientX - r.left) / r.width) * cvs.width, ((e.clientY - r.top) / r.height) * cvs.height];
-}}
+}
 
-cvs.addEventListener("pointerdown", e => {{
+cvs.addEventListener("pointerdown", e => {
   syncCanvasSize();
   drawing = true;
   startPt = ptFromEvt(e);
   curPt = startPt;
-}});
+});
 
-cvs.addEventListener("pointermove", e => {{
+cvs.addEventListener("pointermove", e => {
   if (!drawing) return;
   curPt = ptFromEvt(e);
   redraw();
-}});
+});
 
-cvs.addEventListener("pointerup", () => {{
+function finishStroke() {
   if (!drawing) return;
   drawing = false;
-  if (startPt && curPt) strokes.push({{ tool, a: startPt, b: curPt }});
-  startPt = null; curPt = null;
+  if (startPt && curPt) strokes.push({ tool, a: startPt, b: curPt });
+  startPt = null;
+  curPt = null;
   redraw();
-}});
+}
 
-function drawShape(targetCtx, s) {{
+cvs.addEventListener("pointerup", finishStroke);
+cvs.addEventListener("pointercancel", finishStroke);
+
+function drawShape(targetCtx, s) {
   targetCtx.save();
   targetCtx.lineWidth = 3;
   targetCtx.lineCap = "round";
-  if (s.tool === "plane") {{
+  if (s.tool === "plane") {
     targetCtx.strokeStyle = "#38BDF8";
     targetCtx.beginPath(); targetCtx.moveTo(s.a[0], s.a[1]); targetCtx.lineTo(s.b[0], s.b[1]); targetCtx.stroke();
-  }} else if (s.tool === "post") {{
+  } else if (s.tool === "post") {
     targetCtx.strokeStyle = "#34D399";
     targetCtx.beginPath(); targetCtx.moveTo(s.a[0], s.a[1]); targetCtx.lineTo(s.b[0], s.b[1]); targetCtx.stroke();
-  }} else {{
+  } else {
     targetCtx.strokeStyle = "#F59E0B";
     targetCtx.strokeRect(s.a[0], s.a[1], s.b[0] - s.a[0], s.b[1] - s.a[1]);
-  }}
+  }
   targetCtx.restore();
-}}
+}
 
-function redraw() {{
+function redraw() {
   ctx.clearRect(0, 0, cvs.width, cvs.height);
   strokes.forEach(s => drawShape(ctx, s));
-  if (drawing && startPt && curPt) drawShape(ctx, {{ tool, a: startPt, b: curPt }});
-}}
+  if (drawing && startPt && curPt) drawShape(ctx, { tool, a: startPt, b: curPt });
+}
 
-function undoStroke() {{ strokes.pop(); redraw(); }}
-function clearStrokes() {{ strokes = []; redraw(); }}
+function undoStroke() { strokes.pop(); redraw(); }
+function clearStrokes() { strokes = []; redraw(); }
 
-function bookmark(key, label) {{
+function bookmark(key, label) {
   if (!vid.src) return;
   const btn = document.getElementById("bm-" + key);
-  if (marks[key] === undefined) {{
+  if (marks[key] === undefined) {
     marks[key] = vid.currentTime;
     btn.textContent = label + " (" + vid.currentTime.toFixed(2) + "s)";
     btn.className = "active";
-  }} else {{
+  } else {
     vid.pause();
     vid.currentTime = marks[key];
     updateReadout();
-  }}
-}}
+  }
+}
 
-function exportSnapshot() {{
+function exportSnapshot() {
   if (!vid.src) return;
   const out = document.createElement("canvas");
   out.width = vid.videoWidth || cvs.width;
@@ -269,18 +373,18 @@ function exportSnapshot() {{
   octx.drawImage(vid, 0, 0, out.width, out.height);
   const sx = out.width / Math.max(cvs.width, 1);
   const sy = out.height / Math.max(cvs.height, 1);
-  strokes.forEach(s => {{
-    drawShape(octx, {{
+  strokes.forEach(s => {
+    drawShape(octx, {
       tool: s.tool,
       a: [s.a[0] * sx, s.a[1] * sy],
       b: [s.b[0] * sx, s.b[1] * sy]
-    }});
-  }});
+    });
+  });
   const a = document.createElement("a");
   a.download = "swing_biometrics_" + (vid.currentTime || 0).toFixed(2) + "s.png";
   a.href = out.toDataURL("image/png");
   a.click();
-}}
+}
 </script>
 </body>
 </html>"""
@@ -304,7 +408,7 @@ def render_video_lab_tab(profile: B.DominanceProfile, max_level: int) -> None:
 
     st.iframe(
         _video_biometrics_html(),
-        height=640,
+        height=700,
         alt="Private phone video swing analyzer with slow-motion controls and telestrator overlay",
     )
 
