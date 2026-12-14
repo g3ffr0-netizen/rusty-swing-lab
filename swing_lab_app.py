@@ -1,4 +1,4 @@
-"""Rusty's Swing Lab — Beginner to Advanced Golf Studio (Man in Black, Mind Coach, Chipping, Putting & Video Lab)."""
+"""Brad's Swing Lab — Beginner to Advanced Golf Studio (Man in Black, Mind Coach, Chipping, Putting & Video Lab)."""
 from __future__ import annotations
 
 import streamlit as st
@@ -10,7 +10,7 @@ from ui.short_game_ui import render_chipping_tab, render_putting_tab
 from ui.video_lab import render_video_lab_tab
 
 st.set_page_config(
-    page_title="Rusty's Swing Lab · Beginner to Advanced Golf Studio",
+    page_title="Brad's Swing Lab · Beginner to Advanced Golf Studio",
     page_icon="⛳",
     layout="wide",
 )
@@ -23,8 +23,8 @@ LEVEL_LABELS = {
 }
 
 with st.sidebar:
-    st.header("⛳ Rusty's Swing Lab")
-    st.caption("Dedicated training studio — separate from the Social Club & On-Course Caddy.")
+    st.header("⛳ Brad's Swing Lab")
+    st.caption("Mangrove Mountain Pro Training Studio — Beginner to Advanced.")
 
     max_level = int(
         st.select_slider(
@@ -59,7 +59,7 @@ with st.sidebar:
     profile = B.classify_dominance(swing_side, dom_hand, dom_eye)
     st.info(f"**{profile.archetype}**\n\n- Grip: {profile.grip_cue}\n- Eye: {profile.eye_head_cue}\n- Putting: {profile.putting_cue}")
 
-st.title("⛳ Rusty's Swing Lab")
+st.title("⛳ Brad's Swing Lab")
 st.caption(
     f"Active Profile: **{LEVEL_LABELS[max_level]}** · {profile.swing_side} Swing · {profile.dominant_hand} Hand · {profile.dominant_eye} Eye"
 )

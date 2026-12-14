@@ -1,6 +1,6 @@
-# ⛳ Rusty's Swing Lab
+# ⛳ Brad's Swing Lab
 
-A standalone **Beginner → Advanced (Level 0–3)** golf training studio — kept cleanly separate from the Social Club & On-Course Caddy (`rusty-caddy`).
+A standalone **Beginner → Advanced (Level 0–3)** golf training studio for Mangrove Mountain — kept cleanly separate from the Social Club & On-Course Caddy (`rusty-caddy`).
 
 ## Modules
 1. **🕶️ Full Swing & Man in Black (`ui/motion_studio.py`):**

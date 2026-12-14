@@ -302,6 +302,7 @@ function loadVideoFile(input) {
 
 function toggleNativeControls() {
   vid.controls = !vid.controls;
+  cvs.style.pointerEvents = vid.controls ? "none" : "auto";
   document.getElementById("ctrlBtn").className = vid.controls ? "active" : "";
 }
 
@@ -487,10 +488,14 @@ def render_video_lab_tab(profile: B.DominanceProfile, max_level: int) -> None:
             key="vid_direct_upload",
         )
         if up_vid is not None:
-            st.video(up_vid)
-            st.info("Tip: Tap the 3-dot menu on the video player to slow playback speed down to 0.25x or 0.5x.")
+            st.video(up_vid.getvalue(), format=up_vid.type or "video/mp4")
+            st.info(
+                "Tip: Tap the 3-dot menu on the video player for slow-mo (0.25x / 0.5x). "
+                "If you only hear audio or see a blank frame on a laptop, the phone recorded in HEVC/H.265 — "
+                "set phone camera to **H.264 / Most Compatible** or open in Safari/Edge."
+            )
         else:
-            st.info("Select your phone video clip above (for example `1000003441.mp4`) to play it directly.")
+            st.info("Select your phone video clip above to play it directly.")
 
     with st.container(border=True):
         st.markdown("### ✅ Simple 4-Point Video Self-Check")
@@ -504,7 +509,7 @@ def render_video_lab_tab(profile: B.DominanceProfile, max_level: int) -> None:
         st.markdown("### 📋 Remote Coaching Card (Share With a Pro or Keep for Range)")
         p1, p2, p3 = st.columns(3)
         student_name = p1.text_input("Student Name", value="Geoff", key="vid_student")
-        pro_name = p2.text_input("Coach / Pro", value="Rusty Swing Lab", key="vid_pro")
+        pro_name = p2.text_input("Coach / Pro", value="Brad (Mangrove Pro)", key="vid_pro")
         club_used = p3.text_input("Club Reviewed", value="7 Iron / Driver", key="vid_club")
 
         avail = B.get_lessons_by_level(int(max_level), include_beginner=True)
