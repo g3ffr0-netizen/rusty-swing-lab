@@ -5,6 +5,7 @@ import unittest
 
 from lab import biometrics as B
 from lab import mental as M
+from lab import pro_matcher as PM
 from lab import short_game as SG
 from ui.mental_builder import _mental_reset_html
 from ui.motion_studio import _man_in_black_html
@@ -106,8 +107,8 @@ class TestIframeHtmlIntegrity(unittest.TestCase):
             self.assertNotIn("}}", html_str)
 
     def test_video_lab_has_loader_scrubber_and_error_handler(self) -> None:
-        vid_html = _video_biometrics_html()
-        self.assertIn("v3.0 · Ghost", vid_html)
+        vid_html = _video_biometrics_html("tiger")
+        self.assertIn("v4.0 · Pro Ghost", vid_html)
         self.assertIn("function loadVideoFile", vid_html)
         self.assertIn("seekBar", vid_html)
         self.assertIn("vid.onerror", vid_html)
@@ -115,6 +116,18 @@ class TestIframeHtmlIntegrity(unittest.TestCase):
         self.assertIn("toggleNativeControls", vid_html)
         self.assertIn("drawGhostOverlay", vid_html)
         self.assertIn("drawGridOverlay", vid_html)
+        self.assertIn("Tiger Woods", vid_html)
+
+
+class TestProMatcher(unittest.TestCase):
+    def test_cross_dominant_matches_couples_high(self) -> None:
+        ranked = PM.match_tour_pros(180, 84, "Moderate", "Cross-Dominant Lead-Side", "Left", "Right")
+        self.assertEqual(ranked[0]["pro"].pro_id, "couples")
+        self.assertGreaterEqual(ranked[0]["match_pct"], 85)
+
+    def test_tight_mobility_tall_matches_rahm(self) -> None:
+        ranked = PM.match_tour_pros(188, 100, "Tight / Compact", "Same-Side Trail-Dominant", "Right", "Right")
+        self.assertEqual(ranked[0]["pro"].pro_id, "rahm")
 
 
 if __name__ == "__main__":

@@ -1,14 +1,18 @@
-"""Simple Phone Video Analysis & Remote Coaching Card Tab."""
+"""Simple Phone Video Analysis, Tour Pro Body Matcher & Remote Coaching Card Tab."""
 from __future__ import annotations
 
+import json
 import streamlit as st
 
 from lab import biometrics as B
+from lab import pro_matcher as PM
 
 
-def _video_biometrics_html() -> str:
-    """Self-contained client-side HTML5 slow-mo swing video scrubber + telestrator overlay canvas."""
-    return """<!DOCTYPE html>
+def _video_biometrics_html(pro_id: str = "standard") -> str:
+    """Self-contained client-side HTML5 slow-mo swing video scrubber, Pro Ghost & telestrator canvas."""
+    presets_json = json.dumps(PM.pro_ghost_presets_dict(), indent=2)
+    init_pro_json = json.dumps(pro_id if pro_id in PM.pro_ghost_presets_dict() else "standard")
+    html_tpl = """<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="UTF-8">
@@ -131,7 +135,7 @@ def _video_biometrics_html() -> str:
 <div class="lab">
   <div class="top-row">
     <div>
-      <div style="font-size:14px;font-weight:800;color:#34D399;">Private Phone Video Biometrics Lab <span style="font-size:11px;background:#064E3B;color:#A7F3D0;padding:2px 7px;border-radius:999px;margin-left:6px;">v3.0 · Ghost &amp; Grid</span></div>
+      <div style="font-size:14px;font-weight:800;color:#34D399;">Private Phone Video Biometrics Lab <span style="font-size:11px;background:#064E3B;color:#A7F3D0;padding:2px 7px;border-radius:999px;margin-left:6px;">v4.0 · Pro Ghost &amp; Grid</span></div>
       <div style="font-size:11.5px;color:#94A3B8;">Pick any 1080p MP4/MOV clip. Overlay the Ghost Man-in-Black &amp; Alignment Grid, step frame-by-frame, draw lines, and export PNGs.</div>
     </div>
     <input id="vidInput" type="file" accept="video/*">
@@ -167,6 +171,7 @@ def _video_biometrics_html() -> str:
       <button id="viewFaceBtn" class="active" onclick="setGhostView('face')">Face-On</button>
       <button id="viewDtlBtn" onclick="setGhostView('dtl')">DTL</button>
       <button id="flipBtn" onclick="toggleGhostFlip()">Right-Handed</button>
+      <span style="font-size:10.5px;color:#FDE68A;font-weight:800;" id="ghostProLbl">Model: Standard</span>
       <span style="font-size:10.5px;color:#7DD3FC;font-weight:800;margin-left:auto;" id="ghostPhaseLbl">Phase: Address</span>
     </div>
     <div class="toolbar">
@@ -237,6 +242,10 @@ let ghostOffX = 0.0;
 let ghostOffY = 0.0;
 let ghostTiltDeg = 0.0;
 let ghostAlpha = 0.6;
+const PRO_PRESETS = __PRO_PRESETS_JSON__;
+const ACTIVE_PRO_ID = __INITIAL_PRO_ID__;
+const ACTIVE_PRO = PRO_PRESETS[ACTIVE_PRO_ID] || PRO_PRESETS.standard;
+document.getElementById("ghostProLbl").textContent = "Model: " + (ACTIVE_PRO.label || "Standard");
 
 vidInput.addEventListener("change", () => loadVideoFile(vidInput));
 
@@ -495,14 +504,34 @@ const DTL_POSES = [
 
 function sampleGhostPose(phase) {
   const list = ghostView === "dtl" ? DTL_POSES : FACE_POSES;
+  let pose = list[list.length - 1];
   for (let i = 0; i < list.length - 1; i++) {
     if (phase <= list[i + 1].p) {
       const span = Math.max(0.0001, list[i + 1].p - list[i].p);
       const t = Math.max(0, Math.min(1, (phase - list[i].p) / span));
-      return lerpPose(list[i], list[i + 1], t);
+      pose = lerpPose(list[i], list[i + 1], t);
+      break;
     }
   }
-  return list[list.length - 1];
+  // Apply subtle Tour Pro archetype modifiers (address hand height, backswing length, finish height)
+  const mod = {};
+  Object.keys(pose).forEach(k => { mod[k] = [pose[k][0], pose[k][1]]; });
+  const up = ACTIVE_PRO.address_upright || 0.0;
+  const topScale = ACTIVE_PRO.top_height || 1.0;
+  const finScale = ACTIVE_PRO.finish_high || 1.0;
+  if (phase < 0.2 && up !== 0) {
+    mod.hands[1] -= up;
+  } else if (phase >= 0.2 && phase <= 0.6) {
+    const w = 1 - Math.abs(phase - 0.35) / 0.25;
+    if (w > 0) {
+      mod.hands[1] = mod.hands[1] * (1 + (topScale - 1) * w);
+      mod.club[1] = mod.club[1] * (1 + (topScale - 1) * w);
+    }
+  } else if (phase > 0.8) {
+    const w = (phase - 0.8) / 0.2;
+    mod.hands[1] = mod.hands[1] * (1 + (finScale - 1) * w);
+  }
+  return mod;
 }
 
 function drawGridOverlay(targetCtx, w, h) {
@@ -718,6 +747,7 @@ syncCanvasSize();
 </script>
 </body>
 </html>"""
+    return html_tpl.replace("__PRO_PRESETS_JSON__", presets_json).replace("__INITIAL_PRO_ID__", init_pro_json)
 
 
 
@@ -730,11 +760,55 @@ _VIDEO_CHECKLIST = [
 
 
 def render_video_lab_tab(profile: B.DominanceProfile, max_level: int) -> None:
-    """Render private phone video analyzer, 4-point self-check, and remote coaching card builder."""
-    st.subheader("🎥 Simple Phone Video Analysis")
+    """Render Tour Pro Body Matcher, private phone video analyzer, 4-point self-check, and remote coaching card."""
+    st.subheader("🎥 Simple Phone Video Analysis & Tour Pro Ghost Matcher")
     st.caption(
-        "100% private in your browser — nothing is uploaded to a server. Load a phone clip, scrub in slow-mo, draw shaft/spine lines, and save a snapshot."
+        "Match your body build & dominance wiring to a Tour Pro swing archetype, then overlay their Ghost Man-in-Black directly onto your 1080p clip."
     )
+
+    with st.container(border=True):
+        st.markdown("### 🏆 Tour Pro Body-Profile Matcher")
+        b1, b2, b3 = st.columns(3)
+        height_cm = b1.slider("Height (cm)", min_value=150, max_value=205, value=180, key="pro_height_cm")
+        weight_kg = b2.slider("Weight (kg)", min_value=50, max_value=125, value=82, key="pro_weight_kg")
+        flexibility = (
+            b3.segmented_control(
+                "Mobility / Backswing Turn",
+                ["Tight / Compact", "Moderate", "High"],
+                default="Moderate",
+                key="pro_flex",
+            )
+            or "Moderate"
+        )
+
+        matches = PM.match_tour_pros(
+            height_cm=height_cm,
+            weight_kg=weight_kg,
+            flexibility=flexibility,
+            dominance_archetype=profile.archetype,
+            dominant_eye=profile.dominant_eye,
+            swing_side=profile.swing_side,
+        )
+        top1 = matches[0]
+        top_pro: PM.TourProProfile = top1["pro"]
+        st.success(
+            f"**#1 Swing Match: {top_pro.name} ({top1['match_pct']}% fit)** — *{top_pro.why_it_works}*  \n"
+            f"**Signature Feel:** `{top_pro.signature_feel}`"
+        )
+
+        t_cols = st.columns(3)
+        for col, item in zip(t_cols, matches[:3]):
+            p: PM.TourProProfile = item["pro"]
+            col.metric(p.name, f"{item['match_pct']}% Match", f"{p.height_cm} cm · {p.weight_kg} kg · {p.flexibility}", delta_color="off")
+
+        pro_options = {p.pro_id: f"{p.name} ({item['match_pct']}% match)" for item in matches for p in [item["pro"]]}
+        pro_options["standard"] = "Standard Man-in-Black (Neutral)"
+        selected_pro_id = st.selectbox(
+            "Select Ghost Pro Overlay for Video Lab",
+            options=list(pro_options.keys()),
+            format_func=lambda k: pro_options[k],
+            key="vid_ghost_pro_id",
+        )
 
     player_mode = (
         st.segmented_control(
@@ -751,9 +825,9 @@ def render_video_lab_tab(profile: B.DominanceProfile, max_level: int) -> None:
             "📷 **Square Camera Tip (avoids false angles):** Film **1080p** at **hip height** — **DTL** straight down the hand/toe line, **Face-On** at 90° straight across from your chest. Use **📐 Grid** & **Tilt °** to level uneven ground."
         )
         st.iframe(
-            _video_biometrics_html(),
+            _video_biometrics_html(selected_pro_id),
             height=830,
-            alt="Private phone video swing analyzer with Ghost Man-in-Black overlay, alignment grid, slow-motion controls, and telestrator",
+            alt="Private phone video swing analyzer with Tour Pro Ghost Man-in-Black overlay, alignment grid, slow-motion controls, and telestrator",
         )
         st.caption("If your phone browser stalls on the telestrator player, switch to **Direct Phone Player (Android/iPhone)** above.")
     else:
