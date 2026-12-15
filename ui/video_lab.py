@@ -97,14 +97,42 @@ def _video_biometrics_html() -> str:
     min-height: 16px;
   }
   .vid-status.err { color: #FBBF24; font-weight: 700; }
+  .ghost-panel {
+    background: #0D1914;
+    border: 1px solid #243B31;
+    border-radius: 10px;
+    padding: 8px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+  }
+  .ghost-sliders {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+    gap: 8px;
+    align-items: center;
+  }
+  .g-ctrl {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    font-size: 10.5px;
+    color: #94A3B8;
+    font-weight: 700;
+  }
+  .g-ctrl input[type="range"] {
+    width: 100%;
+    accent-color: #38BDF8;
+    cursor: pointer;
+  }
 </style>
 </head>
 <body>
 <div class="lab">
   <div class="top-row">
     <div>
-      <div style="font-size:14px;font-weight:800;color:#34D399;">Private Phone Video Biometrics Lab <span style="font-size:11px;background:#064E3B;color:#A7F3D0;padding:2px 7px;border-radius:999px;margin-left:6px;">v2.1 · Ready</span></div>
-      <div style="font-size:11.5px;color:#94A3B8;">Pick any phone MP4/MOV clip. Step frame-by-frame, draw plane/head/leg lines, and export snapshot PNGs.</div>
+      <div style="font-size:14px;font-weight:800;color:#34D399;">Private Phone Video Biometrics Lab <span style="font-size:11px;background:#064E3B;color:#A7F3D0;padding:2px 7px;border-radius:999px;margin-left:6px;">v3.0 · Ghost &amp; Grid</span></div>
+      <div style="font-size:11.5px;color:#94A3B8;">Pick any 1080p MP4/MOV clip. Overlay the Ghost Man-in-Black &amp; Alignment Grid, step frame-by-frame, draw lines, and export PNGs.</div>
     </div>
     <input id="vidInput" type="file" accept="video/*">
   </div>
@@ -130,6 +158,33 @@ def _video_biometrics_html() -> str:
     <div id="vidPlaceholder" class="placeholder">Tap <strong>Choose File</strong> above to load a backyard DTL or Face-On clip right from your phone.</div>
     <video id="swingVid" playsinline muted preload="auto" style="display:none;"></video>
     <canvas id="drawCanvas"></canvas>
+  </div>
+
+  <div class="ghost-panel">
+    <div class="toolbar">
+      <button id="ghostToggleBtn" class="active" onclick="toggleGhost()">👻 Ghost: ON</button>
+      <button id="gridToggleBtn" class="active" onclick="toggleGrid()">📐 Grid: ON</button>
+      <button id="viewFaceBtn" class="active" onclick="setGhostView('face')">Face-On</button>
+      <button id="viewDtlBtn" onclick="setGhostView('dtl')">DTL</button>
+      <button id="flipBtn" onclick="toggleGhostFlip()">Right-Handed</button>
+      <span style="font-size:10.5px;color:#7DD3FC;font-weight:800;margin-left:auto;" id="ghostPhaseLbl">Phase: Address</span>
+    </div>
+    <div class="toolbar">
+      <span style="font-size:11px;font-weight:800;color:#94A3B8;">Ghost Pose:</span>
+      <button id="gp-0" class="active" onclick="setGhostPhase(0.0)">Address</button>
+      <button id="gp-1" onclick="setGhostPhase(0.35)">Top</button>
+      <button id="gp-2" onclick="setGhostPhase(0.55)">Slot / Drop</button>
+      <button id="gp-3" onclick="setGhostPhase(0.72)">Impact</button>
+      <button id="gp-4" onclick="setGhostPhase(1.0)">Finish</button>
+    </div>
+    <div class="ghost-sliders">
+      <label class="g-ctrl">Phase <input id="gPhase" type="range" min="0" max="1" step="0.01" value="0" oninput="onGhostSlider()"></label>
+      <label class="g-ctrl">Scale <input id="gScale" type="range" min="0.5" max="1.6" step="0.02" value="1.0" oninput="onGhostSlider()"></label>
+      <label class="g-ctrl">Move X <input id="gOffX" type="range" min="-0.35" max="0.35" step="0.01" value="0" oninput="onGhostSlider()"></label>
+      <label class="g-ctrl">Move Y <input id="gOffY" type="range" min="-0.25" max="0.25" step="0.01" value="0" oninput="onGhostSlider()"></label>
+      <label class="g-ctrl">Tilt ° <input id="gTilt" type="range" min="-15" max="15" step="0.5" value="0" oninput="onGhostSlider()"></label>
+      <label class="g-ctrl">Opacity <input id="gAlpha" type="range" min="0.15" max="0.95" step="0.05" value="0.6" oninput="onGhostSlider()"></label>
+    </div>
   </div>
 
   <div class="toolbar">
@@ -170,6 +225,18 @@ let currentFile = null;
 let usedDataUrlFallback = false;
 let framePrimed = false;
 let currentSpeed = 0.25;
+
+// Ghost Man-in-Black & Alignment Grid state
+let ghostOn = true;
+let gridOn = true;
+let ghostView = "face"; // "face" or "dtl"
+let ghostFlip = false;
+let ghostPhase = 0.0;
+let ghostScale = 1.0;
+let ghostOffX = 0.0;
+let ghostOffY = 0.0;
+let ghostTiltDeg = 0.0;
+let ghostAlpha = 0.6;
 
 vidInput.addEventListener("change", () => loadVideoFile(vidInput));
 
@@ -399,8 +466,209 @@ function drawShape(targetCtx, s) {
   targetCtx.restore();
 }
 
+function lerp(a, b, t) { return a + (b - a) * t; }
+
+function lerpPose(pA, pB, t) {
+  const out = {};
+  Object.keys(pA).forEach(k => {
+    out[k] = [lerp(pA[k][0], pB[k][0], t), lerp(pA[k][1], pB[k][1], t)];
+  });
+  return out;
+}
+
+// Normalized rig coordinates around (0, 0) = center-stance ground; -y is up
+const FACE_POSES = [
+  { p: 0.0,  head: [0.02, -0.78], neck: [0.01, -0.66], lSh: [-0.11, -0.63], rSh: [0.11, -0.60], lElb: [-0.10, -0.44], rElb: [0.10, -0.43], hands: [-0.03, -0.32], club: [0.01, -0.02], lHip: [-0.09, -0.38], rHip: [0.09, -0.38], lKnee: [-0.12, -0.19], rKnee: [0.12, -0.19], lFoot: [-0.14, 0.0], rFoot: [0.14, 0.0] },
+  { p: 0.35, head: [0.04, -0.78], neck: [0.05, -0.66], lSh: [0.02, -0.62], rSh: [0.15, -0.65], lElb: [0.13, -0.60], rElb: [0.22, -0.56], hands: [0.21, -0.73], club: [-0.08, -0.82], lHip: [-0.04, -0.38], rHip: [0.11, -0.39], lKnee: [-0.06, -0.19], rKnee: [0.13, -0.19], lFoot: [-0.14, 0.0], rFoot: [0.14, 0.0] },
+  { p: 0.55, head: [0.03, -0.76], neck: [0.01, -0.64], lSh: [-0.08, -0.61], rSh: [0.12, -0.57], lElb: [0.02, -0.48], rElb: [0.12, -0.42], hands: [0.10, -0.44], club: [0.26, -0.60], lHip: [-0.11, -0.37], rHip: [0.07, -0.38], lKnee: [-0.13, -0.19], rKnee: [0.09, -0.19], lFoot: [-0.14, 0.0], rFoot: [0.14, 0.0] },
+  { p: 0.72, head: [0.03, -0.78], neck: [-0.01, -0.66], lSh: [-0.12, -0.64], rSh: [0.10, -0.58], lElb: [-0.10, -0.45], rElb: [0.07, -0.42], hands: [-0.06, -0.33], club: [0.00, -0.02], lHip: [-0.13, -0.38], rHip: [0.04, -0.38], lKnee: [-0.14, -0.19], rKnee: [0.06, -0.18], lFoot: [-0.14, 0.0], rFoot: [0.12, -0.02] },
+  { p: 1.0,  head: [-0.08, -0.80], neck: [-0.09, -0.68], lSh: [-0.18, -0.64], rSh: [-0.02, -0.66], lElb: [-0.23, -0.59], rElb: [-0.12, -0.60], hands: [-0.20, -0.74], club: [0.07, -0.70], lHip: [-0.13, -0.40], rHip: [-0.02, -0.40], lKnee: [-0.14, -0.20], rKnee: [0.00, -0.18], lFoot: [-0.14, 0.0], rFoot: [0.10, -0.05] }
+];
+
+const DTL_POSES = [
+  { p: 0.0,  head: [0.10, -0.76], neck: [0.04, -0.65], lSh: [0.05, -0.62], rSh: [0.02, -0.60], lElb: [0.11, -0.45], rElb: [0.08, -0.44], hands: [0.16, -0.34], club: [0.34, -0.02], lHip: [-0.08, -0.39], rHip: [-0.06, -0.39], lKnee: [0.02, -0.20], rKnee: [0.01, -0.20], lFoot: [-0.03, 0.0], rFoot: [-0.01, 0.0] },
+  { p: 0.35, head: [0.09, -0.76], neck: [0.03, -0.65], lSh: [0.09, -0.60], rSh: [-0.06, -0.64], lElb: [0.04, -0.63], rElb: [-0.10, -0.54], hands: [-0.06, -0.72], club: [0.12, -0.84], lHip: [-0.06, -0.39], rHip: [-0.10, -0.40], lKnee: [0.03, -0.20], rKnee: [-0.02, -0.20], lFoot: [-0.03, 0.0], rFoot: [-0.01, 0.0] },
+  { p: 0.55, head: [0.09, -0.74], neck: [0.03, -0.63], lSh: [0.07, -0.60], rSh: [-0.02, -0.58], lElb: [0.08, -0.48], rElb: [0.02, -0.45], hands: [0.08, -0.44], club: [-0.10, -0.56], lHip: [-0.07, -0.38], rHip: [-0.05, -0.38], lKnee: [0.02, -0.20], rKnee: [0.01, -0.19], lFoot: [-0.03, 0.0], rFoot: [-0.01, 0.0] },
+  { p: 0.72, head: [0.10, -0.76], neck: [0.04, -0.65], lSh: [0.03, -0.62], rSh: [0.05, -0.59], lElb: [0.10, -0.45], rElb: [0.08, -0.43], hands: [0.15, -0.34], club: [0.34, -0.02], lHip: [-0.09, -0.39], rHip: [-0.04, -0.38], lKnee: [-0.01, -0.20], rKnee: [0.03, -0.18], lFoot: [-0.03, 0.0], rFoot: [-0.01, -0.03] },
+  { p: 1.0,  head: [0.02, -0.80], neck: [0.00, -0.68], lSh: [-0.08, -0.65], rSh: [0.08, -0.64], lElb: [-0.12, -0.60], rElb: [0.06, -0.61], hands: [-0.08, -0.74], club: [-0.26, -0.66], lHip: [-0.03, -0.40], rHip: [0.03, -0.40], lKnee: [-0.02, -0.20], rKnee: [0.03, -0.18], lFoot: [-0.03, 0.0], rFoot: [-0.01, -0.06] }
+];
+
+function sampleGhostPose(phase) {
+  const list = ghostView === "dtl" ? DTL_POSES : FACE_POSES;
+  for (let i = 0; i < list.length - 1; i++) {
+    if (phase <= list[i + 1].p) {
+      const span = Math.max(0.0001, list[i + 1].p - list[i].p);
+      const t = Math.max(0, Math.min(1, (phase - list[i].p) / span));
+      return lerpPose(list[i], list[i + 1], t);
+    }
+  }
+  return list[list.length - 1];
+}
+
+function drawGridOverlay(targetCtx, w, h) {
+  if (!gridOn) return;
+  targetCtx.save();
+  targetCtx.translate(w * 0.5, h * 0.5);
+  targetCtx.rotate((ghostTiltDeg * Math.PI) / 180);
+  targetCtx.translate(-w * 0.5, -h * 0.5);
+
+  targetCtx.strokeStyle = "rgba(148, 163, 184, 0.24)";
+  targetCtx.lineWidth = 1;
+  const cols = 6;
+  const rows = 5;
+  for (let i = 1; i < cols; i++) {
+    const x = (w / cols) * i;
+    targetCtx.beginPath(); targetCtx.moveTo(x, 0); targetCtx.lineTo(x, h); targetCtx.stroke();
+  }
+  for (let j = 1; j < rows; j++) {
+    const y = (h / rows) * j;
+    targetCtx.beginPath(); targetCtx.moveTo(0, y); targetCtx.lineTo(w, y); targetCtx.stroke();
+  }
+  // Center plumb line & horizon guide
+  targetCtx.strokeStyle = "rgba(56, 189, 248, 0.42)";
+  targetCtx.setLineDash([6, 6]);
+  targetCtx.beginPath(); targetCtx.moveTo(w * 0.5, 0); targetCtx.lineTo(w * 0.5, h); targetCtx.stroke();
+  targetCtx.beginPath(); targetCtx.moveTo(0, h * 0.88); targetCtx.lineTo(w, h * 0.88); targetCtx.stroke();
+  targetCtx.restore();
+}
+
+function drawGhostOverlay(targetCtx, w, h) {
+  if (!ghostOn) return;
+  const pose = sampleGhostPose(ghostPhase);
+  const cx = w * (0.5 + ghostOffX);
+  const cy = h * (0.88 + ghostOffY);
+  const unit = Math.min(w, h) * 0.82 * ghostScale;
+  const flip = ghostFlip ? -1 : 1;
+
+  function toPx(pt) {
+    return [pt[0] * flip * unit, pt[1] * unit];
+  }
+
+  targetCtx.save();
+  targetCtx.globalAlpha = ghostAlpha;
+  targetCtx.translate(cx, cy);
+  targetCtx.rotate((ghostTiltDeg * Math.PI) / 180);
+  targetCtx.lineCap = "round";
+  targetCtx.lineJoin = "round";
+
+  const pts = {};
+  Object.keys(pose).forEach(k => { if (k !== "p") pts[k] = toPx(pose[k]); });
+
+  function seg(a, b, color, width) {
+    targetCtx.strokeStyle = color;
+    targetCtx.lineWidth = width;
+    targetCtx.beginPath();
+    targetCtx.moveTo(a[0], a[1]);
+    targetCtx.lineTo(b[0], b[1]);
+    targetCtx.stroke();
+  }
+
+  // Pelvis & spine
+  const hipMid = [(pts.lHip[0] + pts.rHip[0]) / 2, (pts.lHip[1] + pts.rHip[1]) / 2];
+  seg(pts.lHip, pts.rHip, "#38BDF8", 6);
+  seg(hipMid, pts.neck, "#38BDF8", 7);
+  seg(pts.lSh, pts.rSh, "#38BDF8", 6);
+
+  // Legs (highlight Lead Leg / Little Rock in emerald)
+  seg(pts.lHip, pts.lKnee, "#34D399", 6);
+  seg(pts.lKnee, pts.lFoot, "#34D399", 6);
+  seg(pts.rHip, pts.rKnee, "#38BDF8", 5);
+  seg(pts.rKnee, pts.rFoot, "#38BDF8", 5);
+
+  // Arms
+  seg(pts.lSh, pts.lElb, "#7DD3FC", 5);
+  seg(pts.lElb, pts.hands, "#7DD3FC", 5);
+  seg(pts.rSh, pts.rElb, "#38BDF8", 5);
+  seg(pts.rElb, pts.hands, "#38BDF8", 5);
+
+  // Golf club shaft + head
+  seg(pts.hands, pts.club, "#F59E0B", 3.5);
+  targetCtx.fillStyle = "#F59E0B";
+  targetCtx.beginPath();
+  targetCtx.arc(pts.club[0], pts.club[1], 5, 0, Math.PI * 2);
+  targetCtx.fill();
+
+  // Head circle + head stability halo
+  targetCtx.strokeStyle = "#38BDF8";
+  targetCtx.lineWidth = 3;
+  targetCtx.beginPath();
+  targetCtx.arc(pts.head[0], pts.head[1], unit * 0.065, 0, Math.PI * 2);
+  targetCtx.stroke();
+
+  // Glowing Fulcrum Points (Lead Shoulder Hub, Hands/Wrist Hinge, Lead Foot Little Rock)
+  [pts.lSh, pts.hands, pts.lFoot].forEach(fp => {
+    targetCtx.fillStyle = "rgba(245, 158, 11, 0.9)";
+    targetCtx.beginPath();
+    targetCtx.arc(fp[0], fp[1], 5.5, 0, Math.PI * 2);
+    targetCtx.fill();
+  });
+
+  targetCtx.restore();
+}
+
+function toggleGhost() {
+  ghostOn = !ghostOn;
+  const b = document.getElementById("ghostToggleBtn");
+  b.textContent = ghostOn ? "👻 Ghost: ON" : "👻 Ghost: OFF";
+  b.className = ghostOn ? "active" : "";
+  redraw();
+}
+
+function toggleGrid() {
+  gridOn = !gridOn;
+  const b = document.getElementById("gridToggleBtn");
+  b.textContent = gridOn ? "📐 Grid: ON" : "📐 Grid: OFF";
+  b.className = gridOn ? "active" : "";
+  redraw();
+}
+
+function setGhostView(v) {
+  ghostView = v;
+  document.getElementById("viewFaceBtn").className = v === "face" ? "active" : "";
+  document.getElementById("viewDtlBtn").className = v === "dtl" ? "active" : "";
+  redraw();
+}
+
+function toggleGhostFlip() {
+  ghostFlip = !ghostFlip;
+  const b = document.getElementById("flipBtn");
+  b.textContent = ghostFlip ? "Left-Handed" : "Right-Handed";
+  b.className = ghostFlip ? "active" : "";
+  redraw();
+}
+
+function updateGhostPhaseLabel(p) {
+  const lbl = p < 0.15 ? "Address" : (p < 0.45 ? "Top" : (p < 0.64 ? "Slot / Drop" : (p < 0.85 ? "Impact" : "Finish")));
+  document.getElementById("ghostPhaseLbl").textContent = "Phase: " + lbl + " (" + Math.round(p * 100) + "%)";
+  const presets = [0.0, 0.35, 0.55, 0.72, 1.0];
+  presets.forEach((pv, idx) => {
+    const el = document.getElementById("gp-" + idx);
+    if (el) el.className = Math.abs(p - pv) < 0.04 ? "active" : "";
+  });
+}
+
+function setGhostPhase(p) {
+  ghostPhase = p;
+  document.getElementById("gPhase").value = String(p);
+  updateGhostPhaseLabel(p);
+  redraw();
+}
+
+function onGhostSlider() {
+  ghostPhase = parseFloat(document.getElementById("gPhase").value) || 0;
+  ghostScale = parseFloat(document.getElementById("gScale").value) || 1.0;
+  ghostOffX = parseFloat(document.getElementById("gOffX").value) || 0;
+  ghostOffY = parseFloat(document.getElementById("gOffY").value) || 0;
+  ghostTiltDeg = parseFloat(document.getElementById("gTilt").value) || 0;
+  ghostAlpha = parseFloat(document.getElementById("gAlpha").value) || 0.6;
+  updateGhostPhaseLabel(ghostPhase);
+  redraw();
+}
+
 function redraw() {
   ctx.clearRect(0, 0, cvs.width, cvs.height);
+  drawGridOverlay(ctx, cvs.width, cvs.height);
+  drawGhostOverlay(ctx, cvs.width, cvs.height);
   strokes.forEach(s => drawShape(ctx, s));
   if (drawing && startPt && curPt) drawShape(ctx, { tool, a: startPt, b: curPt });
 }
@@ -429,6 +697,8 @@ function exportSnapshot() {
   out.height = vid.videoHeight || cvs.height;
   const octx = out.getContext("2d");
   octx.drawImage(vid, 0, 0, out.width, out.height);
+  drawGridOverlay(octx, out.width, out.height);
+  drawGhostOverlay(octx, out.width, out.height);
   const sx = out.width / Math.max(cvs.width, 1);
   const sy = out.height / Math.max(cvs.height, 1);
   strokes.forEach(s => {
@@ -443,6 +713,8 @@ function exportSnapshot() {
   a.href = out.toDataURL("image/png");
   a.click();
 }
+
+syncCanvasSize();
 </script>
 </body>
 </html>"""
@@ -475,10 +747,13 @@ def render_video_lab_tab(profile: B.DominanceProfile, max_level: int) -> None:
     )
 
     if player_mode == "Telestrator Slow-Mo Lab":
+        st.caption(
+            "📷 **Square Camera Tip (avoids false angles):** Film **1080p** at **hip height** — **DTL** straight down the hand/toe line, **Face-On** at 90° straight across from your chest. Use **📐 Grid** & **Tilt °** to level uneven ground."
+        )
         st.iframe(
             _video_biometrics_html(),
-            height=700,
-            alt="Private phone video swing analyzer with slow-motion controls and telestrator overlay",
+            height=830,
+            alt="Private phone video swing analyzer with Ghost Man-in-Black overlay, alignment grid, slow-motion controls, and telestrator",
         )
         st.caption("If your phone browser stalls on the telestrator player, switch to **Direct Phone Player (Android/iPhone)** above.")
     else:
