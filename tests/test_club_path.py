@@ -68,11 +68,12 @@ class TestCleanPathStreamlitApp(unittest.TestCase):
         self.assertFalse(at.exception)
         self.assertTrue(at.info)
 
-        # Click demo button and verify video tracking completes with metrics
-        at.button(key="btn_load_demo").click().run(timeout=20)
+        # Click demo button and verify video tracking completes with metrics alongside the other 4 tabs
+        at.button(key="btn_load_demo").click().run(timeout=25)
         self.assertFalse(at.exception)
-        self.assertEqual(len(at.metric), 3)
-        self.assertIn("66", at.metric[1].value)
+        self.assertEqual(len(at.tabs), 5)
+        metric_values = [m.value for m in at.metric]
+        self.assertTrue(any("66" in v for v in metric_values), f"Expected 66 frames metric in {metric_values}")
 
         # Switch preset to Hot Pink and verify slider sync works cleanly
         at.selectbox(key="tape_preset").select("Hot Pink").run(timeout=20)

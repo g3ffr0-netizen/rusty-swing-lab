@@ -1,12 +1,22 @@
-# Clean Path · Clubhead Ribbon Tracker
+# ⛳ Brad's Swing Lab
 
-A clean, single-purpose broadcast-style golf swing **Club Path Tracker** built with Streamlit and OpenCV (`opencv-python-headless`).
+A standalone **Beginner → Advanced (Level 0–3)** golf training studio for Mangrove Mountain — kept cleanly separate from the Social Club & On-Course Caddy (`rusty-caddy`).
 
-## How It Works
-1. **The Marker:** Stick a small strip of bright **Neon Green, Neon Orange, Hot Pink, or Bright Yellow** tape on the clubhead.
-2. **Calibration:** Pick the matching tape preset in the sidebar (and fine-tune Hue, Saturation, and Brightness with the live HSV Isolation Mask preview if needed).
-3. **Broadcast Ribbon:** The app tracks the tape centroid frame-by-frame and paints a smooth, glowing, tapered Catmull-Rom ribbon trailing the clubhead — zero manual alignment and zero ghost clutter.
-4. **Export:** Watch the tracked video right in your browser and download the **MP4 video** or **Full Swing Arc PNG** snapshot.
+## Modules
+1. **🕶️ Full Swing & Man in Black (`ui/motion_studio.py`):**
+   - 15-second **Hand & Eye Dominance Screener** + 10-second Thumb Eye-Dominance test.
+   - Interactive **Man-in-Black** visual motion studio with **Level 0 → Level 3** lessons, glowing **Fulcrum Points**, and **X-Pattern** ground torque.
+2. **🧠 Mind Coach & Pre-Shot Routine Builder (`ui/mental_builder.py`):**
+   - Custom **Think Box → Cross-the-Line Trigger → Play Box** builder with downloadable pocket routine card (`.txt`).
+   - Live interactive routine checklist + **10-Second Bad Shot Flush** breath timer + round commitment tracker.
+3. **⛳ Chipping Lab (`ui/short_game_ui.py`):**
+   - Beginner → Advanced chipping progression (Bump & Run → Low-Point Toe-Down → Rule of 12 → Soft Bounce Pitch & Bunker).
+   - Interactive **Rule of 12 Club Picker** (carry paces, roll paces, flat/uphill/downhill slope) + **10-Ball Up-and-Down Challenge** logger.
+4. **🕳️ Putting Lab (`ui/short_game_ui.py`):**
+   - Dominant eye-line setup, 3-ft start-line gate, speed ladder lag putting, and pressure closing drills.
+   - Interactive **Putting Gate & Lag Practice Tracker**.
+5. **🎥 Clean Path Video Tracker (`ui/clean_path_ui.py` & `lab/club_path_tracker.py`):**
+   - OpenCV **Clean Path Clubhead Ribbon Tracker** (replaces Ghost alignment clutter): stick Neon Green / Orange / Pink / Yellow tape on the clubhead and paint a smooth continuous broadcast ribbon along your swing arc, with MP4 & Arc PNG export, 4-Point Self-Check, and downloadable Remote Coaching Card.
 
 ## Local Run & Tests
 ```powershell
