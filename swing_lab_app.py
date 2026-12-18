@@ -1,4 +1,4 @@
-"""Brad's Swing Lab — Beginner to Advanced Golf Studio (Man in Black, Mind Coach, Chipping, Putting & Clean Path Video Tracker)."""
+"""Brad's Swing Lab — Beginner to Advanced Golf Studio (Unified Swing Wheel & Clean Path, Mind Coach, Chipping & Putting)."""
 from __future__ import annotations
 
 import streamlit as st
@@ -6,11 +6,10 @@ import streamlit as st
 from lab import biometrics as B
 from ui.clean_path_ui import render_clean_path_tab
 from ui.mental_builder import render_mental_builder_tab
-from ui.motion_studio import render_full_swing_tab
 from ui.short_game_ui import render_chipping_tab, render_putting_tab
 
 st.set_page_config(
-    page_title="Brad's Swing Lab · Beginner to Advanced Golf Studio",
+    page_title="Brad's Swing Lab · Swing Wheel & Clean Path Studio",
     page_icon="⛳",
     layout="wide",
 )
@@ -67,18 +66,17 @@ st.caption(
     f"Active Profile: **{LEVEL_LABELS[max_level]}** · {profile.swing_side} Swing · {profile.dominant_hand} Hand · {profile.dominant_eye} Eye"
 )
 
-tab_swing, tab_mind, tab_chip, tab_putt, tab_video = st.tabs(
+tab_swing, tab_mind, tab_chip, tab_putt = st.tabs(
     [
-        "🕶️ Full Swing & Man in Black",
+        "🎯 Full Swing Wheel & Clean Path",
         "🧠 Mind Coach & Routine Builder",
         "⛳ Chipping Lab",
         "🕳️ Putting Lab",
-        "🎥 Clean Path Video Tracker",
     ]
 )
 
 with tab_swing:
-    render_full_swing_tab(profile, max_level)
+    render_clean_path_tab(profile, max_level)
 
 with tab_mind:
     render_mental_builder_tab(profile)
@@ -88,6 +86,3 @@ with tab_chip:
 
 with tab_putt:
     render_putting_tab(profile, max_level)
-
-with tab_video:
-    render_clean_path_tab(profile, max_level)

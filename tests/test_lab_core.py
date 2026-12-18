@@ -8,7 +8,7 @@ from lab import mental as M
 from lab import pro_matcher as PM
 from lab import short_game as SG
 from ui.mental_builder import _mental_reset_html
-from ui.motion_studio import _man_in_black_html
+from ui.motion_studio import swing_wheel_xpattern_html
 from ui.video_lab import _video_biometrics_html
 
 
@@ -98,7 +98,7 @@ class TestShortGameEngine(unittest.TestCase):
 class TestIframeHtmlIntegrity(unittest.TestCase):
     def test_no_stray_double_braces_in_rendered_html(self) -> None:
         html_samples = [
-            _man_in_black_html("Right", "Left", "Left"),
+            swing_wheel_xpattern_html("Right", "Left", "Left"),
             _mental_reset_html(["1. Target"], ["1. Grip"], "Exhale", "Turn -> Drop -> Post"),
             _video_biometrics_html(),
         ]

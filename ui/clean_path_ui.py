@@ -1,4 +1,4 @@
-"""Clean Path Clubhead Ribbon Tracker (replaces Ghost video overlay), 4-Point Self-Check & Remote Coaching Card Tab."""
+"""Unified Full Swing Wheel (1-Plane & 2-Plane), X-Pattern Ground Pressure & Clean Path Clubhead Ribbon Tracker."""
 from __future__ import annotations
 
 import cv2
@@ -6,12 +6,13 @@ import streamlit as st
 
 from lab import biometrics as B
 from lab import club_path_tracker as CPT
+from ui.motion_studio import swing_wheel_xpattern_html
 
 _VIDEO_CHECKLIST = [
-    ("1. Grip & Athletic Balance", "Set your grip once at address; balanced athletic posture like catching a footy."),
-    ("2. Eye & Low-Point Stability", "Head/dominant eye stays steady until impact — no early stand-up or peeking."),
-    ("3. X-Load -> Little Rock Post", "Front-lead / back-trail load, then fire back-lead heel and post straight on lead leg."),
-    ("4. Balanced Tour Finish", "Chest faces target, weight 90% on posted lead leg, effortless hold for 2 seconds."),
+    ("1. Grip & 50/50 Setup", "Set your grip once at address; balanced 50/50 athletic posture."),
+    ("2. Wide Wheel Takeaway", "Keep the yellow clubhead ribbon riding wide along the Swing Wheel rim."),
+    ("3. On-Plane Slot & X-Fire", "Stay on your 1-Plane rail or drop clean into the 2-Plane green slot as you stamp your lead heel."),
+    ("4. Low-Point Ahead & Tall Finish", "Brush turf just ahead of the ball and hold 90% posted on your lead foot."),
 ]
 
 
@@ -29,7 +30,7 @@ def _cached_demo_clip(preset_name: str) -> bytes:
     return CPT.generate_demo_swing_video(preset_name)
 
 
-@st.cache_data(max_entries=4, show_spinner=False)
+@st.cache_data(max_entries=6, show_spinner=False)
 def _cached_track_video(
     video_bytes: bytes,
     h_range: tuple[int, int],
@@ -41,6 +42,13 @@ def _cached_track_video(
     thickness: int,
     trail_length: int,
     taper: bool,
+    wheel_mode: str,
+    hub_x_pct: float,
+    hub_y_pct: float,
+    radius_pct: float,
+    plane_angle_deg: float,
+    plane_gap_deg: float,
+    swing_side: str,
 ) -> CPT.TrackingResult:
     cfg = CPT.HSVConfig(
         h_min=h_range[0],
@@ -52,6 +60,15 @@ def _cached_track_video(
         min_area=min_area,
         wrap_red_tail=wrap_red_tail,
     )
+    wheel_cfg = CPT.SwingWheelConfig(
+        mode=wheel_mode,
+        hub_x_pct=hub_x_pct,
+        hub_y_pct=hub_y_pct,
+        radius_pct=radius_pct,
+        plane_angle_deg=plane_angle_deg,
+        plane_gap_deg=plane_gap_deg,
+        swing_side=swing_side,
+    )
     color_bgr = CPT.RIBBON_COLORS_BGR.get(
         ribbon_color_name, CPT.RIBBON_COLORS_BGR["Broadcast Yellow"]
     )
@@ -62,27 +79,52 @@ def _cached_track_video(
         thickness=thickness,
         trail_length=trail_length,
         taper=taper,
+        wheel=wheel_cfg,
     )
 
 
 def render_clean_path_tab(profile: B.DominanceProfile, max_level: int) -> None:
-    """Render the Clean Path Clubhead Ribbon Tracker (no ghosts), 4-Point Self-Check, and Remote Coaching Card."""
+    """Render the unified Full Swing Wheel, X-Pattern Ground Pressure, and Clean Path Video Tracker."""
     if "tape_preset" not in st.session_state:
         st.session_state["tape_preset"] = "Neon Green"
         _sync_preset_sliders()
     if "use_demo_clip" not in st.session_state:
         st.session_state["use_demo_clip"] = False
 
-    st.subheader(":material/timeline: Clean Path Clubhead Ribbon Tracker")
+    st.subheader(":material/sports_golf: Full Swing Wheel, X-Pattern & Clean Path Tracker")
     st.caption(
-        "Zero ghost alignment clutter — stick a small piece of neon tape on the clubhead, upload your swing clip, and paint a smooth broadcast ribbon along your exact club path."
+        "One unified visual unit — zero confusing stick figures. Learn the 360° Swing Wheel, Single vs Two-Plane Slot & X-Pattern Footwork below, then align the Swing Wheel directly over your neon-tape swing video."
     )
 
+    # --- SECTION 1: Dominance Wiring + Visual Swing Wheel & X-Pattern Guide ---
+    with st.container(border=True):
+        st.success(
+            f"*{profile.pro_summary}*  \n"
+            f"**Grip:** {profile.grip_cue} · **Eye:** {profile.eye_head_cue} · **Ground:** {profile.footwork_cue}",
+            title=f"Your Wiring Match: {profile.archetype}",
+        )
+        with st.expander("👁️ 10-Second Thumb Eye-Dominance Test"):
+            st.markdown(
+                "1. Hold your thumb up over a distant sign or tree with **both eyes open**.\n"
+                "2. Close one eye at a time.\n"
+                "3. Whichever eye keeps your thumb **dead still on the target** is your **Dominant Eye** "
+                "(Jack Nicklaus & Tiger Woods are both Left-Eye dominant swinging Right-handed!)."
+            )
+
+        st.markdown("#### :material/adjust: Interactive Swing Wheel (1-Plane vs 2-Plane) & X-Pattern Foot Pressure")
+        st.iframe(
+            swing_wheel_xpattern_html(profile.swing_side, profile.dominant_eye, profile.dominant_hand),
+            height=385,
+            alt="Interactive 360-degree Swing Wheel, 1-Plane vs 2-Plane slot diagram, and live overhead X-Pattern foot pressure visualizer",
+        )
+
+    # --- SECTION 2: Unified Clean Path Video Tracker + Alignable Swing Wheel Overlay ---
+    st.markdown("### :material/videocam: Align Swing Wheel to Your Swing Video (Clean Path Neon-Tape Tracker)")
     with st.container(border=True):
         c_up, c_demo = st.columns([3, 1], vertical_alignment="bottom")
         with c_up:
             uploaded_video = st.file_uploader(
-                "Upload swing video (MP4, MOV, M4V, AVI, WEBM)",
+                "Upload swing video with Neon Tape on clubhead (MP4, MOV, M4V, AVI, WEBM)",
                 type=["mp4", "mov", "m4v", "avi", "webm"],
                 key="swing_video_upload",
             )
@@ -95,9 +137,58 @@ def render_clean_path_tab(profile: B.DominanceProfile, max_level: int) -> None:
             ):
                 st.session_state["use_demo_clip"] = True
 
+        # Row 1: Wheel Overlay Mode & Alignment Controls
+        w1, w2, w3, w4 = st.columns([1.6, 1, 1, 1])
+        wheel_mode = (
+            w1.selectbox(
+                "Swing Wheel Overlay Mode",
+                options=list(CPT.WHEEL_MODES),
+                index=0,
+                key="wheel_mode",
+                help="Pick Face-On 360° Wheel for front views, or DTL Single-Plane / Two-Plane Wheel for down-the-line views.",
+            )
+            or CPT.WHEEL_MODES[0]
+        )
+        hub_x_pct = float(
+            w2.slider("Wheel Center X (%)", min_value=15, max_value=85, value=48, key="wheel_hub_x")
+        )
+        hub_y_pct = float(
+            w3.slider("Wheel Center Y (%)", min_value=15, max_value=75, value=41, key="wheel_hub_y")
+        )
+        radius_pct = float(
+            w4.slider("Wheel Size (%)", min_value=20, max_value=65, value=44, key="wheel_radius")
+        )
+
+        plane_angle_deg = 54.0
+        plane_gap_deg = 9.0
+        if wheel_mode.startswith("DTL"):
+            p_col1, p_col2 = st.columns(2)
+            plane_angle_deg = float(
+                p_col1.slider(
+                    "Primary Shaft / Slot Plane Angle (°)",
+                    min_value=35,
+                    max_value=72,
+                    value=54,
+                    key="wheel_plane_deg",
+                    help="Tilt the green plane rail until it matches your clubshaft angle at address.",
+                )
+            )
+            if wheel_mode == "DTL · Two-Plane Slot Wheel":
+                plane_gap_deg = float(
+                    p_col2.slider(
+                        "2-Plane Separation (Upper Backswing vs Lower Slot °)",
+                        min_value=4,
+                        max_value=18,
+                        value=9,
+                        key="wheel_plane_gap",
+                        help="Angle gap between your blue Shoulder Backswing Plane and green Downswing Slot.",
+                    )
+                )
+
+        # Row 2: Tape Preset & Ribbon Style
         s1, s2, s3, s4 = st.columns(4)
         preset_choice = s1.selectbox(
-            "Tape color preset",
+            "Clubhead tape color",
             options=list(CPT.TAPE_PRESETS.keys()),
             key="tape_preset",
             on_change=_sync_preset_sliders,
@@ -182,10 +273,10 @@ def render_clean_path_tab(profile: B.DominanceProfile, max_level: int) -> None:
 
     if active_video_bytes is None:
         st.info(
-            "1. Stick a small strip of **Neon Green, Neon Orange, or Hot Pink tape** on the clubhead.\n"
-            "2. Film a Face-On or Down-the-Line phone clip and upload it above (or click **Load sample neon-tape swing** to test right now).\n"
-            "3. Open **Fine-Tune Tape Color** if lighting is bright/shaded — the app draws a continuous broadcast ribbon along your swing path.",
-            title="How to use with your Pro",
+            "1. Stick a small piece of **Neon Green, Neon Orange, or Hot Pink tape** on the clubhead.\n"
+            "2. Upload a **Face-On** clip (use **360° Swing Wheel**) or **Down-the-Line** clip (use **Single-Plane** or **Two-Plane Slot Wheel**), or click **Load sample neon-tape swing**.\n"
+            "3. Move the **Wheel Center X / Y & Size** sliders so the green Swing Wheel sits right on your swing hub and ball — your yellow ribbon shows instantly if you're on-plane!",
+            title="How to align the Swing Wheel with your Pro",
             icon=":material/tips_and_updates:",
         )
     else:
@@ -199,14 +290,23 @@ def render_clean_path_tab(profile: B.DominanceProfile, max_level: int) -> None:
             min_area=min_area,
             wrap_red_tail=active_preset.wrap_red_tail,
         )
+        active_wheel = CPT.SwingWheelConfig(
+            mode=wheel_mode,
+            hub_x_pct=hub_x_pct,
+            hub_y_pct=hub_y_pct,
+            radius_pct=radius_pct,
+            plane_angle_deg=plane_angle_deg,
+            plane_gap_deg=plane_gap_deg,
+            swing_side=profile.swing_side,
+        )
         active_bgr = CPT.RIBBON_COLORS_BGR[ribbon_color_name]
 
-        with st.expander(":material/palette: Check Tape Color Lock (Live HSV Mask Preview)", expanded=False):
+        with st.expander(":material/palette: Fast Wheel Alignment & Tape Color Mask Preview", expanded=False):
             scrub_pct = st.slider(
-                "Scrub frame to inspect marker lock (%)",
+                "Scrub frame to line up Swing Wheel & check tape lock (%)",
                 min_value=0,
                 max_value=100,
-                value=35,
+                value=0,
                 key="calib_scrub_pct",
             )
             preview_rgb, mask_rgb, locked_pt = CPT.extract_preview_frame(
@@ -214,17 +314,18 @@ def render_clean_path_tab(profile: B.DominanceProfile, max_level: int) -> None:
                 frame_ratio=scrub_pct / 100.0,
                 cfg=active_cfg,
                 color_bgr=active_bgr,
+                wheel=active_wheel,
             )
             cal1, cal2 = st.columns(2)
             lock_caption = (
-                f"Marker locked at ({locked_pt[0]}, {locked_pt[1]})"
+                f"Wheel Preview · Tape locked at ({locked_pt[0]}, {locked_pt[1]})"
                 if locked_pt is not None
                 else "No tape marker detected on this frame — widen Hue/Saturation/Brightness sliders"
             )
             cal1.image(
                 preview_rgb,
                 caption=lock_caption,
-                alt="Calibration video frame showing detected clubhead tape target circle",
+                alt="Calibration video frame with aligned Swing Wheel and detected clubhead tape circle",
                 width="stretch",
             )
             cal2.image(
@@ -234,7 +335,7 @@ def render_clean_path_tab(profile: B.DominanceProfile, max_level: int) -> None:
                 width="stretch",
             )
 
-        with st.spinner("Painting smooth clubhead path ribbon across swing frames..."):
+        with st.spinner("Aligning Swing Wheel & painting smooth clubhead path ribbon..."):
             result = _cached_track_video(
                 video_bytes=active_video_bytes,
                 h_range=h_range,
@@ -246,43 +347,56 @@ def render_clean_path_tab(profile: B.DominanceProfile, max_level: int) -> None:
                 thickness=ribbon_thickness,
                 trail_length=trail_frames,
                 taper=taper_ribbon,
+                wheel_mode=wheel_mode,
+                hub_x_pct=hub_x_pct,
+                hub_y_pct=hub_y_pct,
+                radius_pct=radius_pct,
+                plane_angle_deg=plane_angle_deg,
+                plane_gap_deg=plane_gap_deg,
+                swing_side=profile.swing_side,
             )
 
         lock_rate = (result.detected_frames / max(1, result.total_frames)) * 100.0
-        m1, m2, m3 = st.columns(3)
+        m1, m2, m3, m4 = st.columns(4)
         m1.metric("Clip analyzed", active_clip_label)
         m2.metric("Frames tracked", f"{result.detected_frames} / {result.total_frames}")
-        m3.metric("Marker lock rate", f"{lock_rate:.0f}%")
+        m3.metric("Tape lock rate", f"{lock_rate:.0f}%")
+        m4.metric(
+            "On-Wheel / Slot Fit",
+            f"{result.wheel_fit_pct:.0f}%" if result.wheel_fit_pct is not None else "Off",
+        )
+        if result.wheel_fit_summary:
+            st.caption(f"🎯 **Wheel Feedback:** {result.wheel_fit_summary}")
 
         if result.detected_frames < 3:
             st.warning(
-                "Very few frames matched the current tape color settings. Open **Fine-Tune Tape Color** and **Check Tape Color Lock** above to widen the Hue, Saturation, or Brightness sliders.",
+                "Very few frames matched the current tape color settings. Open **Fine-Tune Tape Color** and **Fast Wheel Alignment & Tape Color Mask Preview** above to widen the Hue, Saturation, or Brightness sliders.",
                 title="Low marker lock detected",
                 icon=":material/warning:",
             )
 
         vid_col, img_col = st.columns([3, 2])
         with vid_col:
-            st.markdown("#### :material/movie: Tracked Swing Video")
+            st.markdown("#### :material/movie: Swing Wheel + Clean Path Video")
             if result.webm_bytes:
                 st.video(
                     result.webm_bytes,
                     format="video/webm",
-                    alt="Golf swing video with smooth colored ribbon tracing the clubhead path",
+                    alt="Golf swing video with aligned Swing Wheel and colored ribbon tracing the clubhead path",
                 )
             elif result.mp4_bytes:
                 st.video(
                     result.mp4_bytes,
                     format="video/mp4",
-                    alt="Golf swing video with smooth colored ribbon tracing the clubhead path",
+                    alt="Golf swing video with aligned Swing Wheel and colored ribbon tracing the clubhead path",
                 )
 
         with img_col:
-            st.markdown("#### :material/timeline: Full Swing Arc Snapshot")
+            st.markdown("#### :material/timeline: Full Wheel & Swing Arc Snapshot")
             st.image(
                 result.composite_rgb,
-                caption="Complete continuous clubhead path from takeaway through finish",
-                alt="Final swing frame displaying the full continuous clubhead path arc",
+                caption="Complete clubhead ribbon overlaid against your aligned Swing Wheel / Plane Slot",
+                alt="Final swing frame displaying the Swing Wheel guide and full continuous clubhead path arc",
                 width="stretch",
             )
             ok_png, png_buf = cv2.imencode(
@@ -293,7 +407,7 @@ def render_clean_path_tab(profile: B.DominanceProfile, max_level: int) -> None:
                 dl1.download_button(
                     "Download MP4 video",
                     data=result.mp4_bytes,
-                    file_name="clean_club_path.mp4",
+                    file_name="swing_wheel_clean_path.mp4",
                     mime="video/mp4",
                     icon=":material/download:",
                     width="stretch",
@@ -301,17 +415,23 @@ def render_clean_path_tab(profile: B.DominanceProfile, max_level: int) -> None:
                 )
             if ok_png:
                 dl2.download_button(
-                    "Download Arc PNG",
+                    "Download Wheel PNG",
                     data=png_buf.tobytes(),
-                    file_name="clean_club_arc.png",
+                    file_name="swing_wheel_arc.png",
                     mime="image/png",
                     icon=":material/image:",
                     width="stretch",
                     key="dl_arc_png",
                 )
 
+    # --- SECTION 3: Progression Cues, 4-Point Check & Remote Coaching Card ---
+    unlocked = B.get_lessons_by_level(max_level=int(max_level), include_beginner=True)
+    with st.expander(f"📚 Unlocked Full-Swing Feel Cues (Level 0 → Level {int(max_level)})", expanded=False):
+        for lesson in unlocked:
+            st.markdown(f"- **{lesson.title}** (`{lesson.level_label}`) — *{lesson.feel_overlay}*: {lesson.key_motion}")
+
     with st.container(border=True):
-        st.markdown("### ✅ Simple 4-Point Video Self-Check")
+        st.markdown("### ✅ Simple 4-Point Swing Wheel Self-Check")
         c1, c2 = st.columns(2)
         for idx, (title, detail) in enumerate(_VIDEO_CHECKLIST):
             target_col = c1 if idx % 2 == 0 else c2
@@ -325,17 +445,16 @@ def render_clean_path_tab(profile: B.DominanceProfile, max_level: int) -> None:
         pro_name = p2.text_input("Coach / Pro", value="Brad (Mangrove Pro)", key="vid_pro")
         club_used = p3.text_input("Club Reviewed", value="7 Iron / Driver", key="vid_club")
 
-        avail = B.get_lessons_by_level(int(max_level), include_beginner=True)
         chosen_titles = st.multiselect(
-            "Assigned Man-in-Black Motions (Pick 1–2 Max)",
-            options=[l.title for l in avail],
-            default=[avail[-1].title] if avail else [],
+            "Assigned Focus Cues (Pick 1–2 Max)",
+            options=[l.title for l in unlocked],
+            default=[unlocked[-1].title] if unlocked else [],
             key="vid_chosen_motions",
         )
-        chosen_objs = [l for l in avail if l.title in chosen_titles]
+        chosen_objs = [l for l in unlocked if l.title in chosen_titles]
         coach_notes = st.text_area(
             "Simple Feel Note (No Muscle Talk)",
-            value="Lock grip at address, stare 1 inch ahead of the ball on irons, Turn -> Drop -> Post.",
+            value="Keep the yellow ribbon wide on the Swing Wheel, drop inside the green slot, stamp lead heel!",
             height=80,
             key="vid_notes",
         )

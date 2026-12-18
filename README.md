@@ -3,9 +3,10 @@
 A standalone **Beginner → Advanced (Level 0–3)** golf training studio for Mangrove Mountain — kept cleanly separate from the Social Club & On-Course Caddy (`rusty-caddy`).
 
 ## Modules
-1. **🕶️ Full Swing & Man in Black (`ui/motion_studio.py`):**
-   - 15-second **Hand & Eye Dominance Screener** + 10-second Thumb Eye-Dominance test.
-   - Interactive **Man-in-Black** visual motion studio with **Level 0 → Level 3** lessons, glowing **Fulcrum Points**, and **X-Pattern** ground torque.
+1. **🎯 Full Swing Wheel & Clean Path (`ui/clean_path_ui.py`, `ui/motion_studio.py`, `lab/club_path_tracker.py`):**
+   - **Zero confusing stick figures** — one unified Full Swing & Video unit.
+   - Interactive **360° Swing Wheel Clock**, **1-Plane vs 2-Plane Slot Diagram**, and live **Overhead X-Pattern Foot Pressure Pad**.
+   - **Alignable Swing Wheel + Clean Path Neon-Tape Video Tracker:** Overlay a **Face-On 360° Swing Wheel**, **DTL Single-Plane Wheel**, or **DTL Two-Plane Slot Wheel** directly onto your swing video, track the neon-taped clubhead ribbon with OpenCV, get an instant **On-Wheel / Slot Fit %**, and export MP4 + PNG + Remote Coaching Card.
 2. **🧠 Mind Coach & Pre-Shot Routine Builder (`ui/mental_builder.py`):**
    - Custom **Think Box → Cross-the-Line Trigger → Play Box** builder with downloadable pocket routine card (`.txt`).
    - Live interactive routine checklist + **10-Second Bad Shot Flush** breath timer + round commitment tracker.
@@ -15,8 +16,6 @@ A standalone **Beginner → Advanced (Level 0–3)** golf training studio for Ma
 4. **🕳️ Putting Lab (`ui/short_game_ui.py`):**
    - Dominant eye-line setup, 3-ft start-line gate, speed ladder lag putting, and pressure closing drills.
    - Interactive **Putting Gate & Lag Practice Tracker**.
-5. **🎥 Clean Path Video Tracker (`ui/clean_path_ui.py` & `lab/club_path_tracker.py`):**
-   - OpenCV **Clean Path Clubhead Ribbon Tracker** (replaces Ghost alignment clutter): stick Neon Green / Orange / Pink / Yellow tape on the clubhead and paint a smooth continuous broadcast ribbon along your swing arc, with MP4 & Arc PNG export, 4-Point Self-Check, and downloadable Remote Coaching Card.
 
 ## Local Run & Tests
 ```powershell

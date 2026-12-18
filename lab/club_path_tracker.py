@@ -1,6 +1,7 @@
-"""OpenCV HSV clubhead tape tracker, smooth ribbon renderer, and demo clip generator."""
+"""OpenCV HSV clubhead tape tracker, Swing Wheel (1-Plane & 2-Plane) guide overlay, and demo clip generator."""
 from __future__ import annotations
 
+import math
 import os
 import tempfile
 from dataclasses import dataclass
@@ -41,6 +42,13 @@ RIBBON_COLORS_BGR: dict[str, tuple[int, int, int]] = {
     "Clean White": (250, 250, 250),
 }
 
+WHEEL_MODES: tuple[str, ...] = (
+    "Face-On · 360° Swing Wheel",
+    "DTL · Single-Plane Wheel",
+    "DTL · Two-Plane Slot Wheel",
+    "Off (Clean Ribbon Only)",
+)
+
 
 @dataclass(frozen=True)
 class HSVConfig:
@@ -59,8 +67,21 @@ class HSVConfig:
 
 
 @dataclass(frozen=True)
+class SwingWheelConfig:
+    """Alignable Swing Wheel & Single-Plane / Two-Plane guide parameters."""
+
+    mode: str = "Face-On · 360° Swing Wheel"
+    hub_x_pct: float = 48.0       # Center/anchor X (% of frame width)
+    hub_y_pct: float = 41.0       # Center/anchor Y (% of frame height)
+    radius_pct: float = 44.0      # Wheel radius (% of frame height)
+    plane_angle_deg: float = 54.0 # DTL primary shaft/plane inclination (deg from horizontal)
+    plane_gap_deg: float = 9.0    # DTL Two-Plane separation between upper shoulder plane & lower slot
+    swing_side: str = "Right"     # "Right" or "Left"
+
+
+@dataclass(frozen=True)
 class TrackingResult:
-    """Processed video outputs and diagnostics."""
+    """Processed video outputs, Swing Wheel fit score, and diagnostics."""
 
     webm_bytes: bytes
     mp4_bytes: bytes
@@ -71,6 +92,8 @@ class TrackingResult:
     width: int
     height: int
     points: list[tuple[int, int] | None]
+    wheel_fit_pct: float | None = None
+    wheel_fit_summary: str = ""
 
 
 def build_hsv_mask(frame_bgr: np.ndarray, cfg: HSVConfig) -> np.ndarray:
@@ -137,12 +160,240 @@ def detect_marker_centroid(
     return best_pt
 
 
+def _draw_label_pill(
+    img: np.ndarray,
+    text: str,
+    pos: tuple[int, int],
+    border_bgr: tuple[int, int, int],
+    text_bgr: tuple[int, int, int] = (245, 250, 252),
+) -> None:
+    """Draw a clean dark broadcast pill label with high legibility over any turf/sky background."""
+    font = cv2.FONT_HERSHEY_SIMPLEX
+    scale = 0.44
+    thick = 1
+    (tw, th), _ = cv2.getTextSize(text, font, scale, thick)
+    x, y = pos
+    h, w = img.shape[:2]
+    x = max(6, min(w - tw - 16, x))
+    y = max(th + 10, min(h - 8, y))
+    p1 = (x - 6, y - th - 6)
+    p2 = (x + tw + 6, y + 5)
+    cv2.rectangle(img, p1, p2, (14, 24, 19), -1, lineType=cv2.LINE_AA)
+    cv2.rectangle(img, p1, p2, border_bgr, 1, lineType=cv2.LINE_AA)
+    cv2.putText(img, text, (x, y - 1), font, scale, text_bgr, thick, lineType=cv2.LINE_AA)
+
+
+def draw_swing_wheel_overlay(frame_bgr: np.ndarray, wheel: SwingWheelConfig | None) -> np.ndarray:
+    """Render an alignable Face-On 360° Swing Wheel or DTL 1-Plane / 2-Plane Wheel over the frame."""
+    if wheel is None or wheel.mode == "Off (Clean Ribbon Only)":
+        return frame_bgr
+
+    h, w = frame_bgr.shape[:2]
+    overlay = frame_bgr.copy()
+    cx = int(round((wheel.hub_x_pct / 100.0) * w))
+    cy = int(round((wheel.hub_y_pct / 100.0) * h))
+    radius = max(30, int(round((wheel.radius_pct / 100.0) * h)))
+    is_left = wheel.swing_side == "Left"
+
+    cyan_bgr = (248, 189, 56)     # #38BDF8 in BGR
+    emerald_bgr = (153, 211, 52)  # #34D399 in BGR
+    amber_bgr = (11, 158, 245)    # #F59E0B in BGR
+
+    if wheel.mode == "Face-On · 360° Swing Wheel":
+        band_tol = max(12, int(round(radius * 0.11)))
+        # Outer & inner tolerance corridor rings
+        cv2.circle(overlay, (cx, cy), radius + band_tol, emerald_bgr, 1, lineType=cv2.LINE_AA)
+        cv2.circle(overlay, (cx, cy), max(10, radius - band_tol), emerald_bgr, 1, lineType=cv2.LINE_AA)
+        # Ideal Swing Wheel Rim
+        cv2.circle(overlay, (cx, cy), radius, emerald_bgr, 3, lineType=cv2.LINE_AA)
+
+        # Subtle clock spokes (12, 3, 6, 9 o'clock)
+        for deg in (0, 90, 180, 270):
+            rad = math.radians(deg)
+            sx = int(round(cx + radius * math.cos(rad)))
+            sy = int(round(cy + radius * math.sin(rad)))
+            cv2.line(overlay, (cx, cy), (sx, sy), (130, 160, 145), 1, lineType=cv2.LINE_AA)
+
+        # Center Swing Hub crosshair (Sternum / Lead Shoulder Hub)
+        cv2.circle(overlay, (cx, cy), 8, cyan_bgr, 2, lineType=cv2.LINE_AA)
+        cv2.circle(overlay, (cx, cy), 3, (255, 255, 255), -1, lineType=cv2.LINE_AA)
+
+        # Low-Point Target Marker (slightly toward target / lead side of bottom-dead-center)
+        lead_sign = 1 if is_left else -1
+        lp_x = int(round(cx + lead_sign * radius * 0.06))
+        lp_y = cy + radius
+        cv2.line(overlay, (lp_x, lp_y - 14), (lp_x, lp_y + 14), amber_bgr, 3, lineType=cv2.LINE_AA)
+        cv2.circle(overlay, (lp_x, lp_y), 7, amber_bgr, 2, lineType=cv2.LINE_AA)
+
+        out = cv2.addWeighted(overlay, 0.55, frame_bgr, 0.45, 0)
+        _draw_label_pill(out, "SWING HUB", (cx + 12, cy - 8), cyan_bgr)
+        _draw_label_pill(out, "360 SWING WHEEL (WIDE ARC)", (cx - 95, max(24, cy - radius - 10)), emerald_bgr)
+        _draw_label_pill(out, "LOW POINT (BRUSH TURF)", (lp_x - 82, min(h - 10, lp_y + 26)), amber_bgr)
+        return out
+
+    # Down-the-Line (DTL) Single-Plane & Two-Plane inclined hoop + plane rails
+    # Ball sits near the bottom-right (for Right-hander filmed DTL from behind hands/ball; mirrored if Left)
+    dir_x = 1.0 if is_left else -1.0  # Direction from ball up toward golfer's shoulders/top of swing
+    ball_x = int(round(cx - dir_x * radius * 0.42))
+    ball_y = min(h - 22, int(round(cy + radius * 0.85)))
+
+    def _draw_plane_hoop_and_rail(
+        canvas: np.ndarray,
+        origin: tuple[int, int],
+        angle_deg: float,
+        hoop_len: float,
+        color: tuple[int, int, int],
+        thick: int,
+    ) -> tuple[int, int]:
+        rad = math.radians(angle_deg)
+        ux = dir_x * math.cos(rad)
+        uy = -math.sin(rad)
+        top_pt = (
+            int(round(origin[0] + ux * hoop_len)),
+            int(round(origin[1] + uy * hoop_len)),
+        )
+        mid_pt = (
+            int(round((origin[0] + top_pt[0]) * 0.5)),
+            int(round((origin[1] + top_pt[1]) * 0.5)),
+        )
+        # Main inclined plane rail
+        cv2.line(canvas, origin, top_pt, color, thick, lineType=cv2.LINE_AA)
+        # 3D foreshortened Swing Wheel hoop tilted along this plane
+        major = max(20, int(round(hoop_len * 0.52)))
+        minor = max(12, int(round(major * 0.30)))
+        rot_deg = math.degrees(math.atan2(top_pt[1] - origin[1], top_pt[0] - origin[0]))
+        cv2.ellipse(canvas, mid_pt, (major, minor), rot_deg, 0, 360, color, max(1, thick - 1), lineType=cv2.LINE_AA)
+        return top_pt
+
+    hoop_span = radius * 1.85
+    cv2.circle(overlay, (ball_x, ball_y), 7, (250, 250, 250), 2, lineType=cv2.LINE_AA)
+
+    if wheel.mode == "DTL · Single-Plane Wheel":
+        # Single-Plane: One unified inclined wheel & corridor (backswing & downswing share one rail)
+        top_main = _draw_plane_hoop_and_rail(
+            overlay, (ball_x, ball_y), wheel.plane_angle_deg, hoop_span, emerald_bgr, 3
+        )
+        # Corridor tolerance rails (+/- 3.5 deg)
+        _draw_plane_hoop_and_rail(
+            overlay, (ball_x, ball_y), wheel.plane_angle_deg + 3.5, hoop_span, emerald_bgr, 1
+        )
+        _draw_plane_hoop_and_rail(
+            overlay, (ball_x, ball_y), max(20.0, wheel.plane_angle_deg - 3.5), hoop_span, emerald_bgr, 1
+        )
+        out = cv2.addWeighted(overlay, 0.58, frame_bgr, 0.42, 0)
+        _draw_label_pill(
+            out,
+            f"1-PLANE WHEEL ({wheel.plane_angle_deg:.0f} deg) - UP & DOWN ON ONE RAIL",
+            (top_main[0] - 40, top_main[1] - 10),
+            emerald_bgr,
+        )
+        _draw_label_pill(out, "BALL / TARGET LINE", (ball_x - 65, ball_y + 22), (220, 230, 225))
+        return out
+
+    # DTL · Two-Plane Slot Wheel: Upper Backswing Plane (Cyan) + Lower Downswing Slot Plane (Emerald) + Drop Arrow
+    lower_deg = wheel.plane_angle_deg
+    upper_deg = min(78.0, wheel.plane_angle_deg + wheel.plane_gap_deg)
+    shoulder_origin = (ball_x, max(30, int(round(ball_y - radius * 0.14))))
+
+    top_upper = _draw_plane_hoop_and_rail(overlay, shoulder_origin, upper_deg, hoop_span * 0.96, cyan_bgr, 2)
+    top_lower = _draw_plane_hoop_and_rail(overlay, (ball_x, ball_y), lower_deg, hoop_span, emerald_bgr, 3)
+
+    # Draw "DROP INTO THE SLOT" curved/straight guide arrow connecting Upper Top -> Lower Slot
+    drop_from = (
+        int(round(shoulder_origin[0] + (top_upper[0] - shoulder_origin[0]) * 0.80)),
+        int(round(shoulder_origin[1] + (top_upper[1] - shoulder_origin[1]) * 0.80)),
+    )
+    drop_to = (
+        int(round(ball_x + (top_lower[0] - ball_x) * 0.72)),
+        int(round(ball_y + (top_lower[1] - ball_y) * 0.72)),
+    )
+    cv2.arrowedLine(overlay, drop_from, drop_to, amber_bgr, 3, cv2.LINE_AA, 0, 0.28)
+
+    out = cv2.addWeighted(overlay, 0.60, frame_bgr, 0.40, 0)
+    _draw_label_pill(out, f"1. BACKSWING PLANE ({upper_deg:.0f} deg)", (top_upper[0] - 30, top_upper[1] - 12), cyan_bgr)
+    _draw_label_pill(out, "2. DROP INSIDE", (min(drop_from[0], drop_to[0]) - 55, (drop_from[1] + drop_to[1]) // 2), amber_bgr)
+    _draw_label_pill(out, f"3. DOWNSWING SLOT ({lower_deg:.0f} deg)", (top_lower[0] - 30, top_lower[1] + 22), emerald_bgr)
+    return out
+
+
+def compute_wheel_alignment_score(
+    points: Sequence[tuple[int, int] | None],
+    width: int,
+    height: int,
+    wheel: SwingWheelConfig | None,
+) -> tuple[float | None, str]:
+    """Compute how consistently the tracked clubhead ribbon stayed on the Swing Wheel or Plane Corridor."""
+    if wheel is None or wheel.mode == "Off (Clean Ribbon Only)":
+        return None, "Turn on a Swing Wheel mode to score your arc or plane fit."
+
+    valid = [p for p in points if p is not None]
+    if len(valid) < 5:
+        return None, "Need at least 5 tracked marker frames to score Swing Wheel alignment."
+
+    cx = (wheel.hub_x_pct / 100.0) * width
+    cy = (wheel.hub_y_pct / 100.0) * height
+    radius = max(30.0, (wheel.radius_pct / 100.0) * height)
+
+    if wheel.mode == "Face-On · 360° Swing Wheel":
+        # Measure radial consistency around the aligned Swing Wheel rim (tolerance +/- 16% of radius)
+        tol = radius * 0.16
+        on_rim = sum(1 for (px, py) in valid if abs(math.hypot(px - cx, py - cy) - radius) <= tol)
+        pct = round((on_rim / len(valid)) * 100.0, 1)
+        if pct >= 75.0:
+            msg = "Wide Tour Wheel Arc — keeping constant width around your hub!"
+        elif pct >= 50.0:
+            msg = "Solid arc — fine-tune Hub X/Y & Wheel Size or check for arm collapse near the top."
+        else:
+            msg = "Adjust Wheel Hub X/Y & Size sliders to match your shoulder hub, or check for narrow V-scoop."
+        return pct, msg
+
+    # DTL Single-Plane or Two-Plane corridor check (perpendicular distance to inclined rail(s))
+    is_left = wheel.swing_side == "Left"
+    dir_x = 1.0 if is_left else -1.0
+    ball_x = cx - dir_x * radius * 0.42
+    ball_y = min(height - 22.0, cy + radius * 0.85)
+
+    def _perp_dist(pt: tuple[int, int], origin: tuple[float, float], angle_deg: float) -> float:
+        rad = math.radians(angle_deg)
+        ux = dir_x * math.cos(rad)
+        uy = -math.sin(rad)
+        dx = pt[0] - origin[0]
+        dy = pt[1] - origin[1]
+        return abs(dx * (-uy) + dy * ux)
+
+    corridor_tol = max(18.0, radius * 0.16)
+    if wheel.mode == "DTL · Single-Plane Wheel":
+        in_lane = sum(1 for p in valid if _perp_dist(p, (ball_x, ball_y), wheel.plane_angle_deg) <= corridor_tol)
+        pct = round((in_lane / len(valid)) * 100.0, 1)
+        msg = (
+            "Pure Single-Plane Corridor — club riding up and down on one rail!"
+            if pct >= 70.0
+            else "Adjust Plane Angle slider to match your address shaft, or watch for over-the-top drift."
+        )
+        return pct, msg
+
+    # Two-Plane: point counts as in-corridor if it sits on either the Upper Backswing rail or Lower Slot rail (or between them)
+    upper_deg = min(78.0, wheel.plane_angle_deg + wheel.plane_gap_deg)
+    sh_origin = (ball_x, max(30.0, ball_y - radius * 0.14))
+    in_two_plane = 0
+    for p in valid:
+        d_low = _perp_dist(p, (ball_x, ball_y), wheel.plane_angle_deg)
+        d_high = _perp_dist(p, sh_origin, upper_deg)
+        if min(d_low, d_high) <= corridor_tol * 1.1:
+            in_two_plane += 1
+    pct = round((in_two_plane / len(valid)) * 100.0, 1)
+    msg = (
+        "Classic 2-Plane Tour Slot — climbing the upper rail and dropping clean inside!"
+        if pct >= 70.0
+        else "Line up the Lower Slot rail with your address shaft; keep the yellow ribbon below the blue line on the way down."
+    )
+    return pct, msg
+
+
 def _catmull_rom_chain(pts: Sequence[tuple[int, int]], samples_per_seg: int = 5) -> np.ndarray:
     """Subdivide 2D points into a smooth Catmull-Rom polyline for broadcast ribbon rendering."""
     n = len(pts)
-    if n < 2:
-        return np.array(pts, dtype=np.int32)
-    if n == 2:
+    if n < 3:
         return np.array(pts, dtype=np.int32)
 
     arr = np.array(pts, dtype=np.float32)
@@ -173,9 +424,10 @@ def draw_ribbon_overlay(
     thickness: int = 7,
     trail_length: int = 0,
     taper: bool = True,
+    wheel: SwingWheelConfig | None = None,
 ) -> np.ndarray:
-    """Draw a smooth glowing broadcast ribbon over the frame."""
-    out = frame_bgr.copy()
+    """Draw the optional Swing Wheel / Plane Guide underneath the glowing clubhead ribbon."""
+    out = draw_swing_wheel_overlay(frame_bgr, wheel)
     sliced = history[-trail_length:] if trail_length > 0 else history
 
     # Split history into contiguous runs (bridge tiny 1-2 frame motion-blur dropouts)
@@ -224,11 +476,9 @@ def draw_ribbon_overlay(
             cv2.line(core_overlay, p1, p2, color_bgr, seg_thick, lineType=cv2.LINE_AA)
         seen += len(run)
 
-    # Blend soft outer halo + crisp inner ribbon
     out = cv2.addWeighted(glow_overlay, 0.32, out, 0.68, 0)
     out = cv2.addWeighted(core_overlay, 0.92, out, 0.08, 0)
 
-    # Highlight current clubhead marker position
     last_pt = next((p for p in reversed(sliced) if p is not None), None)
     if last_pt is not None:
         cv2.circle(out, last_pt, max(5, thickness), color_bgr, 2, lineType=cv2.LINE_AA)
@@ -242,8 +492,9 @@ def extract_preview_frame(
     frame_ratio: float,
     cfg: HSVConfig,
     color_bgr: tuple[int, int, int],
+    wheel: SwingWheelConfig | None = None,
 ) -> tuple[np.ndarray, np.ndarray, tuple[int, int] | None]:
-    """Decode a single calibration frame and return (annotated_rgb, mask_rgb, centroid)."""
+    """Decode a single calibration frame (with Swing Wheel preview) and return (annotated_rgb, mask_rgb, centroid)."""
     with tempfile.NamedTemporaryFile(delete=False, suffix=".mp4") as tmp:
         tmp.write(video_bytes)
         in_path = tmp.name
@@ -266,7 +517,7 @@ def extract_preview_frame(
         mask = build_hsv_mask(frame_bgr, cfg)
         centroid = detect_marker_centroid(mask, cfg)
 
-        preview_bgr = frame_bgr.copy()
+        preview_bgr = draw_swing_wheel_overlay(frame_bgr, wheel)
         if centroid is not None:
             cv2.circle(preview_bgr, centroid, 14, color_bgr, 3, lineType=cv2.LINE_AA)
             cv2.circle(preview_bgr, centroid, 4, (255, 255, 255), -1, lineType=cv2.LINE_AA)
@@ -286,7 +537,6 @@ def _resize_max_dim(frame_bgr: np.ndarray, max_dim: int = 960) -> np.ndarray:
     h, w = frame_bgr.shape[:2]
     longest = max(w, h)
     if longest <= max_dim:
-        # Ensure even dimensions for video encoders
         ew = w - (w % 2)
         eh = h - (h % 2)
         return frame_bgr[:eh, :ew]
@@ -305,10 +555,11 @@ def process_swing_video(
     thickness: int = 7,
     trail_length: int = 0,
     taper: bool = True,
+    wheel: SwingWheelConfig | None = None,
     max_dim: int = 960,
     max_frames: int = 450,
 ) -> TrackingResult:
-    """Track clubhead tape across a swing video and render WebM (for browser playback) + MP4 (for download)."""
+    """Track clubhead tape across a swing video, draw Swing Wheel + Ribbon, and export WebM + MP4."""
     with tempfile.NamedTemporaryFile(delete=False, suffix=".mp4") as tmp_in:
         tmp_in.write(video_bytes)
         in_path = tmp_in.name
@@ -369,7 +620,6 @@ def process_swing_video(
                 if smoothed_pt is None or missed > 2:
                     smoothed_pt = (float(raw_pt[0]), float(raw_pt[1]))
                 else:
-                    # Light EMA keeps high-speed clubhead motion responsive while removing pixel jitter
                     alpha = 0.78
                     smoothed_pt = (
                         alpha * raw_pt[0] + (1.0 - alpha) * smoothed_pt[0],
@@ -391,6 +641,7 @@ def process_swing_video(
                 thickness=thickness,
                 trail_length=trail_length,
                 taper=taper,
+                wheel=wheel,
             )
             if webm_writer.isOpened():
                 webm_writer.write(annotated)
@@ -412,8 +663,11 @@ def process_swing_video(
             thickness=thickness,
             trail_length=0,
             taper=taper,
+            wheel=wheel,
         )
         composite_rgb = cv2.cvtColor(full_arc_bgr, cv2.COLOR_BGR2RGB)
+
+        fit_pct, fit_msg = compute_wheel_alignment_score(points, width, height, wheel)
 
         webm_bytes = b""
         if os.path.exists(webm_path):
@@ -434,6 +688,8 @@ def process_swing_video(
             width=width,
             height=height,
             points=points,
+            wheel_fit_pct=fit_pct,
+            wheel_fit_summary=fit_msg,
         )
     finally:
         for p in (in_path, webm_path, mp4_path):
@@ -445,12 +701,11 @@ def process_swing_video(
 
 
 def generate_demo_swing_video(tape_preset_name: str = "Neon Green") -> bytes:
-    """Synthesize a clean 2.2-second golf swing clip with a glowing neon tape marker on the clubhead."""
+    """Synthesize a clean 2.2-second golf swing clip with a neon tape marker on the clubhead (no stick-man)."""
     width, height = 640, 480
     fps = 30.0
     n_frames = 66
 
-    # Pick BGR marker color matching the chosen tape preset
     marker_bgr_map = {
         "Neon Green": (45, 245, 55),
         "Neon Orange": (15, 130, 250),
@@ -463,55 +718,45 @@ def generate_demo_swing_video(tape_preset_name: str = "Neon Green") -> bytes:
     os.close(fd)
     try:
         writer = cv2.VideoWriter(tmp_path, cv2.VideoWriter_fourcc(*"mp4v"), fps, (width, height))
-        shoulder = (310, 195)
-        hip = (305, 285)
-        ball_pos = (335, 408)
+        # Hub sits right at (48.4% W, 40.6% H) with radius ~44% H (211px) so default Wheel aligns cleanly
+        hub = (310, 195)
+        ball_pos = (300, 406)
 
         for i in range(n_frames):
             t = i / float(n_frames - 1)
-            img = np.full((height, width, 3), (28, 38, 32), dtype=np.uint8)
-            # Turf & range mat
-            cv2.rectangle(img, (0, 395), (width, height), (34, 68, 44), -1)
-            cv2.line(img, (0, 395), (width, 395), (65, 105, 76), 2)
+            img = np.full((height, width, 3), (24, 34, 28), dtype=np.uint8)
+            # Range turf & tee mat
+            cv2.rectangle(img, (0, 400), (width, height), (32, 64, 42), -1)
+            cv2.line(img, (0, 400), (width, 400), (65, 108, 78), 2)
 
-            # Golf ball (flies off after impact at t=0.68)
             if t < 0.68:
-                cv2.circle(img, ball_pos, 6, (240, 245, 245), -1, lineType=cv2.LINE_AA)
+                cv2.circle(img, ball_pos, 6, (242, 246, 246), -1, lineType=cv2.LINE_AA)
 
-            # Swing arc angle: Address (pi/2) -> Top (-0.78*pi) -> Impact (pi/2) -> Finish (-0.35*pi)
             if t <= 0.42:
-                # Backswing
                 u = t / 0.42
                 ease = 0.5 - 0.5 * np.cos(np.pi * u)
                 angle = (0.52 * np.pi) - ease * (1.28 * np.pi)
-                radius = 212.0 - 24.0 * np.sin(np.pi * u)
+                radius = 211.0 - 12.0 * np.sin(np.pi * u)
             elif t <= 0.70:
-                # Downswing (shallower inside slot)
                 u = (t - 0.42) / 0.28
                 ease = u * u * (3.0 - 2.0 * u)
                 angle = (-0.76 * np.pi) + ease * (1.28 * np.pi)
-                radius = 192.0 + 22.0 * ease
+                radius = 200.0 + 12.0 * ease
             else:
-                # Follow-through
                 u = (t - 0.70) / 0.30
                 ease = 1.0 - (1.0 - u) ** 2
                 angle = (0.52 * np.pi) + ease * (1.15 * np.pi)
-                radius = 214.0 - 28.0 * ease
+                radius = 212.0 - 18.0 * ease
 
-            cx = int(round(shoulder[0] + radius * np.cos(angle)))
-            cy = int(round(shoulder[1] + radius * np.sin(angle)))
-            hx = int(round(shoulder[0] + 0.42 * radius * np.cos(angle)))
-            hy = int(round(shoulder[1] + 0.42 * radius * np.sin(angle)))
+            cx = int(round(hub[0] + radius * np.cos(angle)))
+            cy = int(round(hub[1] + radius * np.sin(angle)))
+            hx = int(round(hub[0] + 0.36 * radius * np.cos(angle)))
+            hy = int(round(hub[1] + 0.36 * radius * np.sin(angle)))
 
-            # Golfer silhouette (neutral slate so only the clubhead tape pops)
-            cv2.circle(img, (312, 148), 22, (125, 138, 132), -1, lineType=cv2.LINE_AA)
-            cv2.line(img, shoulder, hip, (125, 138, 132), 14, lineType=cv2.LINE_AA)
-            cv2.line(img, hip, (280, 405), (110, 122, 118), 11, lineType=cv2.LINE_AA)
-            cv2.line(img, hip, (332, 405), (110, 122, 118), 11, lineType=cv2.LINE_AA)
-            cv2.line(img, shoulder, (hx, hy), (145, 158, 152), 8, lineType=cv2.LINE_AA)
-
-            # Club shaft + taped clubhead
-            cv2.line(img, (hx, hy), (cx, cy), (195, 202, 205), 3, lineType=cv2.LINE_AA)
+            # Clean subtle hub dot + tapered golf shaft + bright neon-taped clubhead (zero goofy stick figure!)
+            cv2.circle(img, hub, 5, (90, 115, 102), -1, lineType=cv2.LINE_AA)
+            cv2.line(img, hub, (hx, hy), (120, 136, 128), 4, lineType=cv2.LINE_AA)
+            cv2.line(img, (hx, hy), (cx, cy), (205, 212, 216), 3, lineType=cv2.LINE_AA)
             cv2.circle(img, (cx, cy), 9, marker_bgr, -1, lineType=cv2.LINE_AA)
 
             writer.write(img)
