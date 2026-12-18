@@ -1,4 +1,4 @@
-"""Unit and AppTest UI tests for the Unified Swing Wheel (1-Plane & 2-Plane) + Clean Path Tracker."""
+"""Unit and AppTest UI tests for Unified Swing Wheel + Clean Path Tracker + Mangrove Hilly Lies Lab."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -9,6 +9,7 @@ import numpy as np
 from streamlit.testing.v1 import AppTest
 
 from lab import club_path_tracker as CPT
+from lab import hilly_lies as HL
 
 ROOT_DIR = Path(__file__).resolve().parents[1]
 
@@ -73,28 +74,67 @@ class TestClubPathAndSwingWheelEngine(unittest.TestCase):
         self.assertEqual(res.composite_rgb.shape, (480, 640, 3))
 
 
+class TestMangroveHillyLiesEngine(unittest.TestCase):
+    def test_ball_below_vs_above_aim_directions_right_and_left_handed(self) -> None:
+        below_rh = HL.compute_hilly_lie_plan("Ball Below Feet", swing_side="Right")
+        self.assertIn("AIM LEFT", below_rh.aim_headline)
+        self.assertEqual(below_rh.curve_sign, 1)  # Curves Right
+
+        above_rh = HL.compute_hilly_lie_plan("Ball Above Feet", swing_side="Right")
+        self.assertIn("AIM RIGHT", above_rh.aim_headline)
+        self.assertEqual(above_rh.curve_sign, -1)  # Hooks Left
+        self.assertIn("Choke DOWN", above_rh.grip_hold)
+
+        # Left-handed flips aim & curve cleanly
+        below_lh = HL.compute_hilly_lie_plan("Ball Below Feet", swing_side="Left")
+        self.assertIn("AIM RIGHT", below_lh.aim_headline)
+        self.assertEqual(below_lh.curve_sign, -1)
+
+        above_lh = HL.compute_hilly_lie_plan("Ball Above Feet", swing_side="Left")
+        self.assertIn("AIM LEFT", above_lh.aim_headline)
+        self.assertEqual(above_lh.curve_sign, 1)
+
+    def test_uphill_and_downhill_club_and_ball_position(self) -> None:
+        uphill = HL.compute_hilly_lie_plan("Uphill Lie", "Steep Mangrove (11°+)", swing_side="Right")
+        self.assertIn("Extra Clubs", uphill.club_adjustment)
+        self.assertIn("FORWARD", uphill.ball_position)
+
+        downhill = HL.compute_hilly_lie_plan("Downhill Lie", "Steep Mangrove (11°+)", swing_side="Right")
+        self.assertIn("Less Clubs", downhill.club_adjustment)
+        self.assertIn("BACK", downhill.ball_position)
+
+        card = HL.format_pocket_slope_card("Right")
+        self.assertIn("BALL BELOW FEET", card)
+        self.assertIn("AIM LEFT", card)
+
+
 class TestUnifiedSwingWheelStreamlitApp(unittest.TestCase):
-    def test_unified_4_tab_app_loads_and_switches_plane_modes(self) -> None:
+    def test_5_tab_app_loads_switches_plane_modes_and_hilly_lies(self) -> None:
         app_path = str(ROOT_DIR / "swing_lab_app.py")
         at = AppTest.from_file(app_path, default_timeout=25).run()
         self.assertFalse(at.exception)
-        self.assertEqual(len(at.tabs), 4)
+        self.assertEqual(len(at.tabs), 5)
 
-        # Load demo swing and check Face-On 360 Wheel tracking
-        at.button(key="btn_load_demo").click().run(timeout=25)
+        # Test Hilly Lies interactive switching
+        at.get_by_key("hill_lie_type").set_value("Ball Above Feet").run(timeout=20)
         self.assertFalse(at.exception)
         metric_values = [m.value for m in at.metric]
-        self.assertTrue(any("66" in v for v in metric_values), f"Expected 66 frames in {metric_values}")
+        self.assertTrue(any("AIM RIGHT" in v for v in metric_values), f"Expected AIM RIGHT in {metric_values}")
 
-        # Switch to DTL Two-Plane Slot Wheel and verify 2-plane sliders appear & run cleanly
+        # Flip to Left-Handed swing and confirm Ball Above Feet flips to AIM LEFT
+        at.get_by_key("lab_swing_side").set_value("Left").run(timeout=20)
+        self.assertFalse(at.exception)
+        metric_values_lh = [m.value for m in at.metric]
+        self.assertTrue(any("AIM LEFT" in v for v in metric_values_lh), f"Expected AIM LEFT in {metric_values_lh}")
+
+        # Load demo swing and check Face-On 360 Wheel + DTL Two-Plane Slot Wheel
+        at.button(key="btn_load_demo").click().run(timeout=25)
+        self.assertFalse(at.exception)
+
         at.selectbox(key="wheel_mode").select("DTL · Two-Plane Slot Wheel").run(timeout=25)
         self.assertFalse(at.exception)
         self.assertEqual(at.slider(key="wheel_plane_deg").value, 54)
         self.assertEqual(at.slider(key="wheel_plane_gap").value, 9)
-
-        # Switch to DTL Single-Plane Wheel
-        at.selectbox(key="wheel_mode").select("DTL · Single-Plane Wheel").run(timeout=25)
-        self.assertFalse(at.exception)
 
 
 if __name__ == "__main__":

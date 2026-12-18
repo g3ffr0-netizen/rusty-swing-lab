@@ -1,10 +1,11 @@
-"""Brad's Swing Lab — Beginner to Advanced Golf Studio (Unified Swing Wheel & Clean Path, Mind Coach, Chipping & Putting)."""
+"""Brad's Swing Lab — Beginner to Advanced Golf Studio (Swing Wheel & Clean Path, Hilly Lies, Mind Coach, Chipping & Putting)."""
 from __future__ import annotations
 
 import streamlit as st
 
 from lab import biometrics as B
 from ui.clean_path_ui import render_clean_path_tab
+from ui.hilly_lies_ui import render_hilly_lies_tab
 from ui.mental_builder import render_mental_builder_tab
 from ui.short_game_ui import render_chipping_tab, render_putting_tab
 
@@ -66,9 +67,10 @@ st.caption(
     f"Active Profile: **{LEVEL_LABELS[max_level]}** · {profile.swing_side} Swing · {profile.dominant_hand} Hand · {profile.dominant_eye} Eye"
 )
 
-tab_swing, tab_mind, tab_chip, tab_putt = st.tabs(
+tab_swing, tab_hills, tab_mind, tab_chip, tab_putt = st.tabs(
     [
         "🎯 Full Swing Wheel & Clean Path",
+        "⛰️ Hilly Lies (Mangrove)",
         "🧠 Mind Coach & Routine Builder",
         "⛳ Chipping Lab",
         "🕳️ Putting Lab",
@@ -77,6 +79,9 @@ tab_swing, tab_mind, tab_chip, tab_putt = st.tabs(
 
 with tab_swing:
     render_clean_path_tab(profile, max_level)
+
+with tab_hills:
+    render_hilly_lies_tab(profile)
 
 with tab_mind:
     render_mental_builder_tab(profile)
