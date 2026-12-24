@@ -5,6 +5,7 @@ import streamlit as st
 
 from lab import biometrics as B
 from lab import short_game as SG
+from ui.mental_builder import render_active_mind_cue
 
 
 def _render_lesson_cards(lessons: list[SG.ShortGameLesson]) -> None:
@@ -21,6 +22,7 @@ def render_chipping_tab(profile: B.DominanceProfile, max_level: int) -> None:
     """Render Beginner -> Advanced Chipping Lab, Rule of 12 Club Picker & 10-Ball Challenge."""
     st.subheader("⛳ Chipping Lab (Beginner → Advanced)")
     st.caption("Lock your low point first, then let loft and the Rule of 12 control the roll-out.")
+    render_active_mind_cue("chipping", profile, max_level)
 
     with st.container(border=True):
         st.success(
@@ -73,6 +75,7 @@ def render_putting_tab(profile: B.DominanceProfile, max_level: int) -> None:
     """Render Beginner -> Advanced Putting Lab & Putting Gate / Lag Tracker."""
     st.subheader("🕳️ Putting Lab (Beginner → Advanced)")
     st.caption("Start the ball on line with your dominant eye, control pace from 30 ft, and close out 4-footers under pressure.")
+    render_active_mind_cue("putting", profile, max_level)
 
     with st.container(border=True):
         st.success(

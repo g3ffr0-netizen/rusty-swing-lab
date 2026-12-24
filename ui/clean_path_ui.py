@@ -9,6 +9,7 @@ import streamlit as st
 from lab import ai_coach as AC
 from lab import biometrics as B
 from lab import club_path_tracker as CPT
+from ui.mental_builder import render_active_mind_cue
 from ui.motion_studio import swing_wheel_xpattern_html
 
 _VIDEO_CHECKLIST = [
@@ -114,6 +115,7 @@ def render_clean_path_tab(profile: B.DominanceProfile, max_level: int) -> None:
         "Escape the YouTube swing-tip wormhole. Upload one 5-second clip, get 1 plain-English fix + 1 finish feel, "
         "hit 5 balls, and upload Swing #2 to see if it worked. Zero textbook jargon. Zero generic video links."
     )
+    render_active_mind_cue("full_swing", profile, max_level)
 
     # --- HERO SECTION 1: Upload Any Phone Clip + Instant AI Coach ---
     with st.container(border=True):

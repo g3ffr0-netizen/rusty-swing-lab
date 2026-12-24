@@ -5,6 +5,7 @@ import streamlit as st
 
 from lab import biometrics as B
 from lab import hilly_lies as HL
+from ui.mental_builder import render_active_mind_cue
 
 
 def _hilly_lie_svg_html(plan: HL.HillyLiePlan) -> str:
@@ -197,6 +198,7 @@ def render_hilly_lies_tab(profile: B.DominanceProfile, max_level: int = 0) -> No
     st.caption(
         f"Zero guesswork on uneven fairways — tailored automatically for your **{profile.swing_side}-Handed** swing."
     )
+    render_active_mind_cue("tricky_lies", profile, max_level)
     lvl_title, lvl_tip = _LIE_LEVEL_GUIDES.get(int(max_level), _LIE_LEVEL_GUIDES[0])
     st.info(f"**{lvl_title}:** {lvl_tip}")
 
