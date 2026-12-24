@@ -1,6 +1,9 @@
 """Swing Lab — Plain-English Golf Coach (First-Timer to Tour across 5 Unified Labs)."""
 from __future__ import annotations
 
+import hmac
+import os
+
 import streamlit as st
 
 from lab import biometrics as B
@@ -14,6 +17,48 @@ st.set_page_config(
     page_icon="⛳",
     layout="wide",
 )
+
+
+def _get_app_password() -> str:
+    pwd = (os.environ.get("APP_PASSWORD") or "").strip()
+    if not pwd:
+        try:
+            pwd = str(st.secrets.get("APP_PASSWORD", "")).strip()
+        except Exception:
+            pwd = ""
+    return pwd
+
+
+def _enforce_beta_password_gate() -> None:
+    """Block app access with a lightweight session_state code gate when APP_PASSWORD is set."""
+    expected = _get_app_password()
+    if not expected:
+        return
+    if st.session_state.get("beta_unlocked", False):
+        return
+
+    st.title("⛳ Swing Lab — Beta Access")
+    st.caption("Plain-English Golf Coach · First-Timer to Tour")
+    with st.container(border=True):
+        st.markdown("### 🎁 Enter Your Beta Invite Code")
+        with st.form("beta_unlock_form", clear_on_submit=False):
+            entered = st.text_input(
+                "Beta Code",
+                type="password",
+                placeholder="Enter invite code (e.g. XMAS2026)",
+                key="beta_code_input",
+            )
+            submitted = st.form_submit_button("Unlock Swing Lab", type="primary", width="stretch")
+        if submitted:
+            if hmac.compare_digest((entered or "").strip(), expected):
+                st.session_state["beta_unlocked"] = True
+                st.rerun()
+            else:
+                st.error("Incorrect beta code — please double-check your invite and try again.")
+    st.stop()
+
+
+_enforce_beta_password_gate()
 
 LEVEL_LABELS = {
     0: "Level 0 · First-Timer (Noob)",

@@ -147,9 +147,43 @@ class TestAICoachModule(unittest.TestCase):
         from streamlit.testing.v1 import AppTest
 
         app_path = Path(__file__).resolve().parent.parent / "swing_lab_app.py"
-        at = AppTest.from_file(str(app_path), default_timeout=25).run()
-        self.assertFalse(at.exception, f"swing_lab_app.py raised: {at.exception}")
-        self.assertEqual(len(at.tabs), 5)
+        prev = os.environ.pop("APP_PASSWORD", None)
+        try:
+            at = AppTest.from_file(str(app_path), default_timeout=25).run()
+            self.assertFalse(at.exception, f"swing_lab_app.py raised: {at.exception}")
+            self.assertEqual(len(at.tabs), 5)
+        finally:
+            if prev is not None:
+                os.environ["APP_PASSWORD"] = prev
+
+    def test_app_password_beta_gate_blocks_and_unlocks_in_session_state(self) -> None:
+        from streamlit.testing.v1 import AppTest
+
+        app_path = Path(__file__).resolve().parent.parent / "swing_lab_app.py"
+        prev = os.environ.get("APP_PASSWORD")
+        os.environ["APP_PASSWORD"] = "XMAS2026"
+        try:
+            at = AppTest.from_file(str(app_path), default_timeout=25).run()
+            self.assertFalse(at.exception)
+            self.assertEqual(len(at.tabs), 0, "Expected beta gate to block tabs before unlock")
+
+            # Wrong password stays locked
+            at.text_input(key="beta_code_input").set_value("WRONG")
+            at.button[0].click().run(timeout=20)
+            self.assertEqual(len(at.tabs), 0)
+            self.assertTrue(len(at.error) >= 1)
+
+            # Correct password unlocks and persists in session_state
+            at.text_input(key="beta_code_input").set_value("XMAS2026")
+            at.button[0].click().run(timeout=25)
+            self.assertFalse(at.exception)
+            self.assertTrue(at.session_state["beta_unlocked"])
+            self.assertEqual(len(at.tabs), 5)
+        finally:
+            if prev is None:
+                os.environ.pop("APP_PASSWORD", None)
+            else:
+                os.environ["APP_PASSWORD"] = prev
 
 
 if __name__ == "__main__":
