@@ -109,6 +109,16 @@ def render_clean_path_tab(profile: B.DominanceProfile, max_level: int) -> None:
         st.session_state["coach_last_timestamps"] = []
     if "coach_swing_count" not in st.session_state:
         st.session_state["coach_swing_count"] = 0
+    if "coach_swing1_frames" not in st.session_state:
+        st.session_state["coach_swing1_frames"] = []
+    if "coach_swing1_timestamps" not in st.session_state:
+        st.session_state["coach_swing1_timestamps"] = []
+    if "coach_swing1_labels" not in st.session_state:
+        st.session_state["coach_swing1_labels"] = []
+    if "coach_swing1_tempo" not in st.session_state:
+        st.session_state["coach_swing1_tempo"] = None
+    if "coach_swing1_clip" not in st.session_state:
+        st.session_state["coach_swing1_clip"] = ""
 
     st.subheader(":material/sports_golf: Instant AI Swing Coach")
     st.caption(
@@ -346,15 +356,40 @@ def render_clean_path_tab(profile: B.DominanceProfile, max_level: int) -> None:
                     help="Tour average full-swing tempo is ~3.0 : 1 (smooth backswing, crisp unwind).",
                 )
 
-            # 5-frame visual filmstrip preview so golfer sees exact swing phases
-            if kf_jpgs:
-                step = max(1, len(kf_jpgs) // 5)
-                pick_idx = sorted({min(len(kf_jpgs) - 1, i * step) for i in range(min(5, len(kf_jpgs)))})
-                if len(pick_idx) < min(5, len(kf_jpgs)):
-                    pick_idx = list(range(min(5, len(kf_jpgs))))
-                strip_cols = st.columns(len(pick_idx))
-                for col, idx_k in zip(strip_cols, pick_idx):
-                    col.image(kf_jpgs[idx_k], caption=f"{kf_ts[idx_k]:.2f}s", width="stretch")
+            # 4-phase keyframe strip (or Side-by-Side Swing #1 vs Swing #2 comparison!)
+            cur_phase_jpgs, cur_phase_ts, cur_phase_lbls = AC.select_phase_frames(kf_jpgs, kf_ts)
+            s1_jpgs: list[bytes] = st.session_state.get("coach_swing1_frames") or []
+            s1_ts: list[float] = st.session_state.get("coach_swing1_timestamps") or []
+            s1_lbls: list[str] = st.session_state.get("coach_swing1_labels") or []
+
+            if s1_jpgs and cur_phase_jpgs:
+                hdr_c1, hdr_c2 = st.columns([3, 1], vertical_alignment="center")
+                s1_tempo = st.session_state.get("coach_swing1_tempo")
+                s1_tempo_str = f" · Tempo {s1_tempo:.1f}:1" if s1_tempo is not None else ""
+                hdr_c1.markdown(
+                    f"#### 🆚 Side-by-Side: Swing #1 (`{st.session_state.get('coach_swing1_clip') or 'Before'}`{s1_tempo_str}) vs. Swing #2 (`{active_clip_label}`)"
+                )
+                if hdr_c2.button("🧹 Clear Swing #1", width="stretch", key="btn_clear_swing1"):
+                    st.session_state["coach_swing1_frames"] = []
+                    st.session_state["coach_swing1_timestamps"] = []
+                    st.session_state["coach_swing1_labels"] = []
+                    st.session_state["coach_swing1_tempo"] = None
+                    st.session_state["coach_swing1_clip"] = ""
+                    st.rerun()
+
+                st.caption("**Swing #1 (Before)**")
+                r1_cols = st.columns(len(s1_jpgs))
+                for col, img_b, ts_v, lbl in zip(r1_cols, s1_jpgs, s1_ts, s1_lbls):
+                    col.image(img_b, caption=f"{lbl} ({ts_v:.2f}s)", width="stretch")
+
+                st.caption("**Swing #2 (Current Clip)**")
+                r2_cols = st.columns(len(cur_phase_jpgs))
+                for col, img_b, ts_v, lbl in zip(r2_cols, cur_phase_jpgs, cur_phase_ts, cur_phase_lbls):
+                    col.image(img_b, caption=f"{lbl} ({ts_v:.2f}s)", width="stretch")
+            elif cur_phase_jpgs:
+                strip_cols = st.columns(len(cur_phase_jpgs))
+                for col, img_b, ts_v, lbl in zip(strip_cols, cur_phase_jpgs, cur_phase_ts, cur_phase_lbls):
+                    col.image(img_b, caption=f"{lbl} ({ts_v:.2f}s)", width="stretch")
 
             coach_ctx = AC.SwingContext(
                 club=coach_club,
@@ -400,9 +435,16 @@ def render_clean_path_tab(profile: B.DominanceProfile, max_level: int) -> None:
                     "🔁 Use this cue for Swing #2",
                     width="stretch",
                     key="btn_use_cue_swing2",
-                    help="Pre-fills 'Compare vs. Previous Cue' above so you can hit 5 balls and upload Swing #2.",
+                    help="Saves Swing #1's key frames + cue so you can hit 5 balls, upload Swing #2, and compare side-by-side.",
                 ):
                     st.session_state["coach_previous_cue"] = extracted_cue
+                    st.session_state["coach_swing1_frames"] = cur_phase_jpgs
+                    st.session_state["coach_swing1_timestamps"] = cur_phase_ts
+                    st.session_state["coach_swing1_labels"] = cur_phase_lbls
+                    st.session_state["coach_swing1_tempo"] = (
+                        motion_stats.tempo_ratio if motion_stats is not None else None
+                    )
+                    st.session_state["coach_swing1_clip"] = active_clip_label
                     st.rerun()
 
             if run_coach_btn:
@@ -412,12 +454,15 @@ def render_clean_path_tab(profile: B.DominanceProfile, max_level: int) -> None:
                         "or `.streamlit/secrets.toml` to run live AI video coaching."
                     )
                 else:
+                    # Pass Swing #1 Top & Impact frames when comparing Swing #2 visually
+                    prev_compare_imgs = [s1_jpgs[1], s1_jpgs[2]] if len(s1_jpgs) >= 3 else []
                     with st.spinner("Locking onto your active swing frames & building your 5-ball fix..."):
                         try:
                             review_md, ts_list = AC.analyze_swing_with_gemini(
                                 active_video_bytes,
                                 coach_ctx,
                                 api_key=api_key,
+                                prev_frames_jpg=prev_compare_imgs,
                             )
                             st.session_state["coach_last_review"] = review_md
                             st.session_state["coach_last_timestamps"] = ts_list

@@ -182,6 +182,46 @@ class TestAICoachModule(unittest.TestCase):
         rot180 = AC._apply_orientation(f0, 180)
         self.assertEqual(rot180.shape[:2], (180, 320))
 
+    def test_real_tempo_ratio_detection_and_side_by_side_phase_frames(self) -> None:
+        # Synthetic 5s clip at 20fps (100 frames):
+        # 0..30 static, 31..48 slow backswing (0.9s), 49..51 brief top pause, 52..58 fast downswing (0.3s), 59..99 static
+        fps = 20.0
+        base = np.full((180, 320, 3), 25, dtype=np.uint8)
+        frames: list[np.ndarray] = []
+        for i in range(100):
+            f = base.copy()
+            if 31 <= i <= 48:
+                # Slow steady backswing bar moving right -> left
+                x = int(200 - (i - 31) * 5)
+                cv2.rectangle(f, (x, 40), (x + 25, 140), (190, 190, 190), -1)
+            elif 49 <= i <= 51:
+                # Brief pause at top of backswing
+                cv2.rectangle(f, (115, 40), (140, 140), (190, 190, 190), -1)
+            elif 52 <= i <= 58:
+                # Fast downswing burst (larger displacement + brighter club/body sweep)
+                x = int(115 + (i - 52) * 30)
+                cv2.rectangle(f, (x, 20), (min(319, x + 55), 165), (250, 250, 250), -1)
+            frames.append(f)
+
+        swing_mp4 = _make_test_mp4(frames, fps=fps)
+        jpgs, ts, stats = AC.extract_keyframes_with_stats(swing_mp4, num_frames=10)
+        self.assertEqual(len(jpgs), 10)
+        self.assertIsNotNone(stats)
+        assert stats is not None
+        self.assertIsNotNone(stats.tempo_ratio, f"Expected real tempo ratio on 2-phase swing, got {stats}")
+        assert stats.tempo_ratio is not None
+        self.assertGreaterEqual(stats.tempo_ratio, 1.5)
+        self.assertLessEqual(stats.tempo_ratio, 5.5)
+
+        p_jpgs, p_ts, p_lbls = AC.select_phase_frames(jpgs, ts)
+        self.assertEqual(len(p_jpgs), 4)
+        self.assertEqual(p_lbls, ["Setup", "Top", "Impact", "Finish"])
+
+        ctx = AC.SwingContext(previous_cue="Backswing: Turn past 90°")
+        prompt_ba = AC.build_swing_user_prompt(ctx, frame_timestamps_s=ts, has_prev_frames=True)
+        self.assertIn("SWING #1 (BEFORE: Top & Impact)", prompt_ba)
+        self.assertIn("SWING #2 (AFTER)", prompt_ba)
+
     def test_streamlit_swing_lab_app_smoke(self) -> None:
         from streamlit.testing.v1 import AppTest
 

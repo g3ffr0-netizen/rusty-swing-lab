@@ -110,7 +110,12 @@ class SwingContext:
     swing_window_s: Optional[float] = None
 
 
-def build_swing_user_prompt(ctx: SwingContext, frame_timestamps_s: Sequence[float] = ()) -> str:
+def build_swing_user_prompt(
+    ctx: SwingContext,
+    frame_timestamps_s: Sequence[float] = (),
+    *,
+    has_prev_frames: bool = False,
+) -> str:
     """Build the structured user prompt combining golfer context and objective lab metrics."""
     lines = [
         "GOLFER SWING CONTEXT:",
@@ -123,10 +128,13 @@ def build_swing_user_prompt(ctx: SwingContext, frame_timestamps_s: Sequence[floa
     if ctx.body_notes.strip():
         lines.append(f"- Golfer's Body Notes / Current Focus: {ctx.body_notes.strip()}")
     if ctx.previous_cue.strip():
-        lines.append(
-            f"- SWING #2 CHECK — Previous Cue Being Tested: {ctx.previous_cue.strip()} "
-            "(Explicitly state in Section 1 whether this move visibly improved compared to the cue.)"
+        visual_note = (
+            " The first 2 attached images are SWING #1 (BEFORE: Top & Impact); the remaining images are SWING #2 (AFTER). "
+            "Explicitly compare Swing #1 vs. Swing #2 visually in Section 1 and state whether that exact move improved."
+            if has_prev_frames
+            else " Explicitly state in Section 1 whether this move visibly improved compared to the cue."
         )
+        lines.append(f"- SWING #2 CHECK — Previous Cue Being Tested: {ctx.previous_cue.strip()}.{visual_note}")
 
     # Objective lab measurements kept as background context only (coach must still output zero jargon)
     bg_notes: List[str] = []
@@ -288,42 +296,62 @@ def extract_keyframes_with_stats(
         start_f = scanned_frame_indices[win_lo]
         end_f = scanned_frame_indices[win_hi]
 
-        # Estimate tempo safely (skip low-confidence / static / shaky / ultra-short clips)
-        win_motion = motion[win_lo : win_hi + 1]
+        # Estimate tempo safely using background-subtracted smoothed motion curve
+        kernel_w = min(5, max(1, n_scanned))
+        smoothed_all = np.convolve(motion, np.ones(kernel_w, dtype=float) / float(kernel_w), mode="same")
+        bg_floor = float(np.percentile(smoothed_all, 20))
+        signal_all = np.maximum(0.0, smoothed_all - bg_floor)
+
+        win_sig = signal_all[win_lo : win_hi + 1]
         clip_dur = round(max(0.0, (frame_idx - 1) / fps), 2)
         swing_win_s = round(max(0.0, (end_f - start_f) / fps), 2)
-        peak_rel = int(np.argmax(win_motion)) if len(win_motion) > 0 else 0
+        peak_rel = int(np.argmax(win_sig)) if len(win_sig) > 0 else 0
         peak_abs_idx = scanned_frame_indices[win_lo + peak_rel]
         peak_s = round(peak_abs_idx / fps, 2)
 
-        med_m = float(np.median(motion))
-        peak_m = float(np.max(win_motion)) if len(win_motion) > 0 else 0.0
-        snr = peak_m / max(0.5, med_m)
+        peak_sig = float(np.max(win_sig)) if len(win_sig) > 0 else 0.0
+        med_sig = float(np.median(signal_all))
+        std_sig = float(np.std(signal_all))
+        snr = peak_sig / max(0.5, med_sig + 0.5)
+
         tempo_ratio: Optional[float] = None
         backswing_s = 0.0
         downswing_s = 0.0
         if (
             clip_dur >= 0.5
             and n_scanned >= 10
-            and peak_m >= 2.0
-            and (peak_m - med_m) >= 1.0
-            and snr >= 2.2
-            and peak_rel >= 4
+            and peak_sig >= 1.5
+            and std_sig >= 0.6
+            and snr >= 1.8
         ):
-            thresh_start = max(1.0, med_m + 0.15 * (peak_m - med_m))
-            active_before = [i for i in range(peak_rel) if win_motion[i] >= thresh_start]
+            peak_scan_idx = win_lo + peak_rel
+            # Search up to 2.2s before peak impact on the full background-subtracted signal
+            lookback_scans = int(round(2.2 * eff_fps))
+            pre_lo = max(0, peak_scan_idx - lookback_scans)
+            pre_sig = signal_all[pre_lo : peak_scan_idx + 1]
+            # Slow backswings have much smaller frame-diff than impact burst -> low 4% takeaway threshold
+            thresh_start = max(0.25, 0.04 * peak_sig)
+            active_before = [i for i in range(len(pre_sig) - 1) if pre_sig[i] >= thresh_start]
             if active_before:
-                takeaway_rel = active_before[0]
-                search_lo = takeaway_rel + max(1, int(0.35 * (peak_rel - takeaway_rel)))
-                search_hi = max(search_lo + 1, peak_rel - max(1, int(0.15 * (peak_rel - takeaway_rel))))
-                if search_hi <= peak_rel and search_hi > search_lo:
-                    top_rel = search_lo + int(np.argmin(win_motion[search_lo:search_hi]))
-                    backswing_s = round(max(0.0, (scanned_frame_indices[win_lo + top_rel] - scanned_frame_indices[win_lo + takeaway_rel]) / fps), 2)
-                    downswing_s = round(max(0.0, (peak_abs_idx - scanned_frame_indices[win_lo + top_rel]) / fps), 2)
-                    if downswing_s >= 0.08 and backswing_s >= 0.15:
-                        ratio = backswing_s / downswing_s
-                        if 1.0 <= ratio <= 6.5:
-                            tempo_ratio = round(ratio, 1)
+                takeaway_scan = pre_lo + active_before[0]
+                span_pre = peak_scan_idx - takeaway_scan
+                if span_pre >= 4:
+                    search_lo = takeaway_scan + max(1, int(0.30 * span_pre))
+                    search_hi = max(search_lo + 1, peak_scan_idx - max(1, int(0.12 * span_pre)))
+                    if search_hi <= peak_scan_idx and search_hi > search_lo:
+                        top_scan = search_lo + int(np.argmin(signal_all[search_lo:search_hi]))
+                        backswing_s = round(
+                            max(0.0, (scanned_frame_indices[top_scan] - scanned_frame_indices[takeaway_scan]) / fps),
+                            2,
+                        )
+                        downswing_s = round(
+                            max(0.0, (peak_abs_idx - scanned_frame_indices[top_scan]) / fps),
+                            2,
+                        )
+                        if downswing_s >= 0.08 and backswing_s >= 0.20:
+                            ratio = backswing_s / downswing_s
+                            if 1.2 <= ratio <= 6.0:
+                                tempo_ratio = round(ratio, 1)
 
         stats_out = SwingMotionStats(
             clip_duration_s=clip_dur,
@@ -437,6 +465,29 @@ def extract_cues_from_review(review_md: str) -> str:
     return ""
 
 
+PHASE_LABELS_4: Tuple[str, ...] = ("Setup", "Top", "Impact", "Finish")
+
+
+def select_phase_frames(
+    frames_jpg: Sequence[bytes],
+    timestamps_s: Sequence[float],
+) -> Tuple[List[bytes], List[float], List[str]]:
+    """Pick 4 representative swing phases (Setup, Top, Impact, Finish) for side-by-side comparison."""
+    n = min(len(frames_jpg), len(timestamps_s))
+    if n == 0:
+        return [], [], []
+    if n <= 4:
+        return list(frames_jpg[:n]), list(timestamps_s[:n]), list(PHASE_LABELS_4[:n])
+    # Map 10-frame active window -> Setup (~10%), Top (~42%), Impact (~68%), Finish (~92%)
+    fracs = (0.08, 0.42, 0.68, 0.94)
+    picks = [min(n - 1, max(0, int(round(f * (n - 1))))) for f in fracs]
+    return (
+        [frames_jpg[i] for i in picks],
+        [timestamps_s[i] for i in picks],
+        list(PHASE_LABELS_4),
+    )
+
+
 def analyze_swing_with_gemini(
     video_bytes: bytes,
     ctx: SwingContext,
@@ -444,8 +495,9 @@ def analyze_swing_with_gemini(
     api_key: str,
     model: Optional[str] = None,
     num_frames: int = 10,
+    prev_frames_jpg: Sequence[bytes] = (),
 ) -> Tuple[str, List[float]]:
-    """Send extracted keyframes + COACH_SYSTEM_PROMPT + user context to Gemini Vision."""
+    """Send extracted keyframes (+ optional Swing #1 Top/Impact frames) to Gemini Vision."""
     key = (api_key or "").strip()
     if not key:
         raise ValueError("Missing GEMINI_API_KEY. Add it to your environment or Streamlit secrets.")
@@ -454,8 +506,15 @@ def analyze_swing_with_gemini(
     if not frames_jpg:
         raise RuntimeError("Could not extract video frames from this clip. Try an H.264 MP4/MOV file.")
 
-    user_prompt = build_swing_user_prompt(ctx, frame_timestamps_s=timestamps_s)
+    prev_list = [f for f in prev_frames_jpg if f][:2]
+    user_prompt = build_swing_user_prompt(
+        ctx,
+        frame_timestamps_s=timestamps_s,
+        has_prev_frames=bool(prev_list),
+    )
     model_name = (model or os.environ.get("GEMINI_MODEL") or DEFAULT_GEMINI_MODEL).strip() or DEFAULT_GEMINI_MODEL
+
+    all_images = list(prev_list) + list(frames_jpg)
 
     # Prefer google-genai SDK when installed; fall back to stdlib REST API cleanly
     try:
@@ -464,7 +523,7 @@ def analyze_swing_with_gemini(
 
         client = genai.Client(api_key=key)
         contents: List[Any] = [user_prompt]
-        for jpg in frames_jpg:
+        for jpg in all_images:
             contents.append(types.Part.from_bytes(data=jpg, mime_type="image/jpeg"))
         resp = client.models.generate_content(
             model=model_name,
@@ -483,7 +542,7 @@ def analyze_swing_with_gemini(
 
     # Pure-stdlib Gemini REST fallback (zero extra pip dependencies required)
     parts: List[Dict[str, Any]] = [{"text": user_prompt}]
-    for jpg in frames_jpg:
+    for jpg in all_images:
         parts.append(
             {
                 "inline_data": {
