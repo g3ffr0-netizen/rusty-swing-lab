@@ -1,4 +1,4 @@
-"""Mangrove Mountain Hilly & Uneven Lies Address Engine (Ball Below/Above Feet, Uphill & Downhill)."""
+"""Tricky & Sloped Lies Address Engine (Ball Below/Above Feet, Uphill & Downhill)."""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -13,7 +13,7 @@ LIE_TYPES: tuple[str, ...] = (
 SLOPE_LEVELS: tuple[str, ...] = (
     "Mild (3°–5°)",
     "Moderate (6°–10°)",
-    "Steep Mangrove (11°+)",
+    "Steep (11°+)",
 )
 
 CLUB_GROUPS: tuple[str, ...] = (
@@ -202,7 +202,7 @@ def compute_hilly_lie_plan(
 
 
 def all_lies_quick_table(swing_side: str = "Right") -> list[dict[str, str]]:
-    """Return a clean 4-row reference table for all Mangrove uneven lies for the player's swing side."""
+    """Return a clean 4-row reference table for all uneven lies for the player's swing side."""
     rows: list[dict[str, str]] = []
     for lt in LIE_TYPES:
         plan = compute_hilly_lie_plan(lt, "Moderate (6°–10°)", "Mid Iron (8i–6i)", swing_side=swing_side)
@@ -220,9 +220,9 @@ def all_lies_quick_table(swing_side: str = "Right") -> list[dict[str, str]]:
 
 
 def format_pocket_slope_card(swing_side: str = "Right") -> str:
-    """Format a printable / phone-saveable Mangrove Mountain Hilly Lies cheat card."""
+    """Format a printable / phone-saveable Tricky & Sloped Lies cheat card."""
     lines = [
-        f"=== MANGROVE MOUNTAIN HILLY LIES POCKET CARD ({swing_side.upper()}-HANDED) ===",
+        f"=== TRICKY & SLOPED LIES POCKET CARD ({swing_side.upper()}-HANDED) ===",
         "Gravity Rule: On sidehills, the ball ALWAYS curves toward the low side of the hill!",
         "",
     ]

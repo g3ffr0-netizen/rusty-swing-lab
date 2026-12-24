@@ -138,10 +138,49 @@ class TestAICoachModule(unittest.TestCase):
 
         # Flat-motion fallback: completely static 4-second clip -> spans full clip evenly
         static_mp4 = _make_test_mp4([base.copy() for _ in range(80)], fps=fps)
-        s_jpgs, s_ts = AC.extract_keyframes_jpeg(static_mp4, num_frames=10)
+        s_jpgs, s_ts, s_stats = AC.extract_keyframes_with_stats(static_mp4, num_frames=10)
         self.assertEqual(len(s_jpgs), 10)
         self.assertAlmostEqual(s_ts[0], 0.0, places=2)
         self.assertGreater(s_ts[-1], 3.5)
+        self.assertIsNotNone(s_stats)
+        assert s_stats is not None
+        self.assertGreater(s_stats.clip_duration_s, 3.5)
+        self.assertIsNone(s_stats.tempo_ratio)
+
+    def test_full_swing_ui_has_no_brad_or_pro_card_references(self) -> None:
+        root = Path(__file__).resolve().parent.parent
+        for rel in ("README.md", "swing_lab_app.py", "ui/clean_path_ui.py", "ui/hilly_lies_ui.py", "ui/video_lab.py", "lab/mental.py", "lab/hilly_lies.py"):
+            txt = (root / rel).read_text(encoding="utf-8")
+            self.assertNotIn("Brad", txt, f"Leftover 'Brad' found in {rel}")
+            self.assertNotIn("Share With Your Pro", txt, f"Leftover 'Share With Your Pro' found in {rel}")
+            self.assertNotIn("Mangrove", txt, f"Leftover 'Mangrove' found in {rel}")
+
+    def test_motion_stats_handles_short_shaky_clips_and_iphone_rotation(self) -> None:
+        # 1. Ultra-short 2-frame clip -> no ZeroDivisionError, tempo_ratio is None
+        f0 = np.full((180, 320, 3), 40, dtype=np.uint8)
+        short_mp4 = _make_test_mp4([f0, f0.copy()], fps=30.0)
+        jpgs_s, ts_s, stats_s = AC.extract_keyframes_with_stats(short_mp4, num_frames=10)
+        self.assertGreaterEqual(len(jpgs_s), 1)
+        self.assertIsNotNone(stats_s)
+        assert stats_s is not None
+        self.assertIsNone(stats_s.tempo_ratio)
+
+        # 2. Uniformly shaky/noisy handheld clip -> low SNR -> tempo_ratio skipped (None)
+        rng = np.random.default_rng(99)
+        noisy_frames = [rng.integers(0, 255, size=(120, 160, 3), dtype=np.uint8) for _ in range(40)]
+        noisy_mp4 = _make_test_mp4(noisy_frames, fps=20.0)
+        _, _, stats_n = AC.extract_keyframes_with_stats(noisy_mp4, num_frames=10)
+        self.assertIsNotNone(stats_n)
+        assert stats_n is not None
+        self.assertIsNone(stats_n.tempo_ratio)
+
+        # 3. iPhone vertical .mov rotation metadata helper (landscape 180x320 rotated 90 -> portrait 320x180)
+        rot90 = AC._apply_orientation(f0, 90)
+        self.assertEqual(rot90.shape[:2], (320, 180))
+        rot270 = AC._apply_orientation(f0, 270)
+        self.assertEqual(rot270.shape[:2], (320, 180))
+        rot180 = AC._apply_orientation(f0, 180)
+        self.assertEqual(rot180.shape[:2], (180, 320))
 
     def test_streamlit_swing_lab_app_smoke(self) -> None:
         from streamlit.testing.v1 import AppTest

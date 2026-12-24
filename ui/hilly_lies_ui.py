@@ -1,4 +1,4 @@
-"""Mangrove Mountain Hilly & Uneven Lies Interactive Tab (Ball Below/Above Feet, Uphill & Downhill)."""
+"""Tricky & Sloped Lies Interactive Tab (Ball Below/Above Feet, Uphill & Downhill)."""
 from __future__ import annotations
 
 import streamlit as st

@@ -136,7 +136,7 @@ def format_routine_card(routine: PreShotRoutine) -> str:
     think_block = "\n".join(f"  - {s}" for s in routine.think_steps)
     play_block = "\n".join(f"  - {s}" for s in routine.play_steps)
     return (
-        f"BRAD'S SWING LAB — POCKET PRE-SHOT ROUTINE\n"
+        f"SWING LAB — POCKET PRE-SHOT ROUTINE\n"
         f"==========================================\n"
         f"Player: {routine.player_name}\n"
         f"Active Swing Cue: {routine.active_cue}\n"

@@ -1,4 +1,4 @@
-"""Pure-Python Tour Pro Body-Profile Matcher & Ghost Archetype Engine for Brad's Swing Lab."""
+"""Pure-Python Tour Pro Body-Profile Matcher & Ghost Archetype Engine for Swing Lab."""
 from __future__ import annotations
 
 from dataclasses import dataclass

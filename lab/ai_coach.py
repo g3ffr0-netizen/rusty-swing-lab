@@ -81,6 +81,16 @@ A single 2-step rehearsal + swing drill (3 slow pump rehearsals, then 5 balls). 
 
 
 @dataclass(frozen=True)
+class SwingMotionStats:
+    clip_duration_s: float
+    swing_window_s: float
+    peak_motion_s: float
+    backswing_s: float
+    downswing_s: float
+    tempo_ratio: Optional[float]  # Backswing : Downswing (Tour target ~3.0 : 1)
+
+
+@dataclass(frozen=True)
 class SwingContext:
     club: str = "Mid Iron"
     camera_angle: str = "Down-the-Line"
@@ -96,6 +106,8 @@ class SwingContext:
     wheel_fit_summary: str = ""
     tracked_frames: int = 0
     total_frames: int = 0
+    tempo_ratio: Optional[float] = None
+    swing_window_s: Optional[float] = None
 
 
 def build_swing_user_prompt(ctx: SwingContext, frame_timestamps_s: Sequence[float] = ()) -> str:
@@ -126,6 +138,10 @@ def build_swing_user_prompt(ctx: SwingContext, frame_timestamps_s: Sequence[floa
         bg_notes.append(f"Tracker summary: {ctx.wheel_fit_summary}")
     if ctx.total_frames > 0:
         bg_notes.append(f"Clubhead tape tracked on {ctx.tracked_frames}/{ctx.total_frames} frames")
+    if ctx.tempo_ratio is not None:
+        bg_notes.append(f"Estimated swing tempo (backswing:downswing): {ctx.tempo_ratio:.1f}:1 (Tour benchmark ~3.0:1)")
+    if ctx.swing_window_s is not None and ctx.swing_window_s > 0:
+        bg_notes.append(f"Active swing window duration: {ctx.swing_window_s:.2f}s")
     if frame_timestamps_s:
         ts_str = ", ".join(f"{t:.2f}s" for t in frame_timestamps_s)
         bg_notes.append(f"Attached chronological keyframes ({len(frame_timestamps_s)} frames): {ts_str}")
@@ -191,19 +207,32 @@ def _find_active_swing_window(
     return win_start, win_end
 
 
-def extract_keyframes_jpeg(
+def _apply_orientation(frame: np.ndarray, rotation_deg: int) -> np.ndarray:
+    """Rotate a decoded OpenCV frame if container metadata specifies 90/180/270 degrees."""
+    deg = int(rotation_deg) % 360
+    if deg == 90:
+        return cv2.rotate(frame, cv2.ROTATE_90_CLOCKWISE)
+    if deg == 180:
+        return cv2.rotate(frame, cv2.ROTATE_180)
+    if deg == 270:
+        return cv2.rotate(frame, cv2.ROTATE_90_COUNTERCLOCKWISE)
+    return frame
+
+
+def extract_keyframes_with_stats(
     video_bytes: bytes,
     num_frames: int = 10,
     max_width: int = 640,
     jpeg_quality: int = 78,
-) -> Tuple[List[bytes], List[float]]:
-    """Extract evenly spaced JPEG keyframes across the active swing motion window (or full clip if flat)."""
+) -> Tuple[List[bytes], List[float], Optional[SwingMotionStats]]:
+    """Extract evenly spaced JPEG keyframes across the active swing window plus pure-Python tempo stats."""
     if not video_bytes:
-        return [], []
+        return [], [], None
 
     tmp_path = ""
     frames_out: List[bytes] = []
     timestamps_out: List[float] = []
+    stats_out: Optional[SwingMotionStats] = None
     try:
         with tempfile.NamedTemporaryFile(suffix=".mp4", delete=False) as tf:
             tf.write(video_bytes)
@@ -211,13 +240,20 @@ def extract_keyframes_jpeg(
 
         cap = cv2.VideoCapture(tmp_path)
         if not cap.isOpened():
-            return [], []
+            return [], [], None
+
+        # Respect vertical iPhone .mov rotation metadata automatically (with explicit fallback)
+        manual_rot_deg = 0
+        if hasattr(cv2, "CAP_PROP_ORIENTATION_AUTO"):
+            cap.set(cv2.CAP_PROP_ORIENTATION_AUTO, 1)
+            auto_ok = bool(cap.get(cv2.CAP_PROP_ORIENTATION_AUTO))
+            if not auto_ok and hasattr(cv2, "CAP_PROP_ORIENTATION_META"):
+                manual_rot_deg = int(round(float(cap.get(cv2.CAP_PROP_ORIENTATION_META) or 0)))
 
         fps = float(cap.get(cv2.CAP_PROP_FPS) or 30.0)
-        if fps <= 0.0:
+        if not np.isfinite(fps) or fps <= 0.0:
             fps = 30.0
         est_total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
-        # Stride long clips (>30s at 30fps) lightly during scan so memory/CPU stay fast
         scan_stride = max(1, est_total // 900) if est_total > 900 else 1
 
         scanned_grays: List[np.ndarray] = []
@@ -239,7 +275,7 @@ def extract_keyframes_jpeg(
         n_scanned = len(scanned_grays)
         if n_scanned == 0:
             cap.release()
-            return [], []
+            return [], [], None
 
         motion = np.zeros(n_scanned, dtype=float)
         for i in range(1, n_scanned):
@@ -247,10 +283,56 @@ def extract_keyframes_jpeg(
                 np.mean(np.abs(scanned_grays[i].astype(np.float32) - scanned_grays[i - 1].astype(np.float32)))
             )
 
-        eff_fps = fps / float(scan_stride)
+        eff_fps = max(1e-3, fps / float(scan_stride))
         win_lo, win_hi = _find_active_swing_window(motion, fps=eff_fps, num_frames=num_frames, buffer_sec=0.6)
         start_f = scanned_frame_indices[win_lo]
         end_f = scanned_frame_indices[win_hi]
+
+        # Estimate tempo safely (skip low-confidence / static / shaky / ultra-short clips)
+        win_motion = motion[win_lo : win_hi + 1]
+        clip_dur = round(max(0.0, (frame_idx - 1) / fps), 2)
+        swing_win_s = round(max(0.0, (end_f - start_f) / fps), 2)
+        peak_rel = int(np.argmax(win_motion)) if len(win_motion) > 0 else 0
+        peak_abs_idx = scanned_frame_indices[win_lo + peak_rel]
+        peak_s = round(peak_abs_idx / fps, 2)
+
+        med_m = float(np.median(motion))
+        peak_m = float(np.max(win_motion)) if len(win_motion) > 0 else 0.0
+        snr = peak_m / max(0.5, med_m)
+        tempo_ratio: Optional[float] = None
+        backswing_s = 0.0
+        downswing_s = 0.0
+        if (
+            clip_dur >= 0.5
+            and n_scanned >= 10
+            and peak_m >= 2.0
+            and (peak_m - med_m) >= 1.0
+            and snr >= 2.2
+            and peak_rel >= 4
+        ):
+            thresh_start = max(1.0, med_m + 0.15 * (peak_m - med_m))
+            active_before = [i for i in range(peak_rel) if win_motion[i] >= thresh_start]
+            if active_before:
+                takeaway_rel = active_before[0]
+                search_lo = takeaway_rel + max(1, int(0.35 * (peak_rel - takeaway_rel)))
+                search_hi = max(search_lo + 1, peak_rel - max(1, int(0.15 * (peak_rel - takeaway_rel))))
+                if search_hi <= peak_rel and search_hi > search_lo:
+                    top_rel = search_lo + int(np.argmin(win_motion[search_lo:search_hi]))
+                    backswing_s = round(max(0.0, (scanned_frame_indices[win_lo + top_rel] - scanned_frame_indices[win_lo + takeaway_rel]) / fps), 2)
+                    downswing_s = round(max(0.0, (peak_abs_idx - scanned_frame_indices[win_lo + top_rel]) / fps), 2)
+                    if downswing_s >= 0.08 and backswing_s >= 0.15:
+                        ratio = backswing_s / downswing_s
+                        if 1.0 <= ratio <= 6.5:
+                            tempo_ratio = round(ratio, 1)
+
+        stats_out = SwingMotionStats(
+            clip_duration_s=clip_dur,
+            swing_window_s=swing_win_s,
+            peak_motion_s=peak_s,
+            backswing_s=backswing_s,
+            downswing_s=downswing_s,
+            tempo_ratio=tempo_ratio,
+        )
 
         span_count = max(1, end_f - start_f + 1)
         count = max(1, min(num_frames, span_count))
@@ -266,10 +348,17 @@ def extract_keyframes_jpeg(
             ok, frame = cap.read()
             if not ok or frame is None:
                 continue
+            if manual_rot_deg:
+                frame = _apply_orientation(frame, manual_rot_deg)
             h, w = frame.shape[:2]
-            if w > max_width and max_width > 0:
-                scale = max_width / float(w)
-                frame = cv2.resize(frame, (max_width, max(1, int(round(h * scale)))), interpolation=cv2.INTER_AREA)
+            longest = max(h, w)
+            if longest > max_width and max_width > 0:
+                scale = max_width / float(longest)
+                frame = cv2.resize(
+                    frame,
+                    (max(1, int(round(w * scale))), max(1, int(round(h * scale)))),
+                    interpolation=cv2.INTER_AREA,
+                )
             ok_enc, buf = cv2.imencode(".jpg", frame, [int(cv2.IMWRITE_JPEG_QUALITY), int(jpeg_quality)])
             if ok_enc:
                 frames_out.append(buf.tobytes())
@@ -281,7 +370,23 @@ def extract_keyframes_jpeg(
                 os.unlink(tmp_path)
             except OSError:
                 pass
-    return frames_out, timestamps_out
+    return frames_out, timestamps_out, stats_out
+
+
+def extract_keyframes_jpeg(
+    video_bytes: bytes,
+    num_frames: int = 10,
+    max_width: int = 640,
+    jpeg_quality: int = 78,
+) -> Tuple[List[bytes], List[float]]:
+    """Extract evenly spaced JPEG keyframes across the active swing motion window (or full clip if flat)."""
+    frames, timestamps, _ = extract_keyframes_with_stats(
+        video_bytes,
+        num_frames=num_frames,
+        max_width=max_width,
+        jpeg_quality=jpeg_quality,
+    )
+    return frames, timestamps
 
 
 def parse_coach_sections(review_md: str) -> List[Tuple[str, str]]:

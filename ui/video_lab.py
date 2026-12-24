@@ -855,10 +855,10 @@ def render_video_lab_tab(profile: B.DominanceProfile, max_level: int) -> None:
                 st.checkbox(f"**{title}** — {detail}", key=f"vid_chk_{idx}")
 
     with st.container(border=True):
-        st.markdown("### 📋 Remote Coaching Card (Share With a Pro or Keep for Range)")
+        st.markdown("### 📋 Range Practice Card (Keep for Your Next Session)")
         p1, p2, p3 = st.columns(3)
-        student_name = p1.text_input("Student Name", value="Geoff", key="vid_student")
-        pro_name = p2.text_input("Coach / Pro", value="Brad (Mangrove Pro)", key="vid_pro")
+        student_name = p1.text_input("Player Name", value="Golfer", key="vid_student")
+        pro_name = p2.text_input("Session Mode", value="Swing Lab AI Coach", key="vid_pro")
         club_used = p3.text_input("Club Reviewed", value="7 Iron / Driver", key="vid_club")
 
         avail = B.get_lessons_by_level(int(max_level), include_beginner=True)
