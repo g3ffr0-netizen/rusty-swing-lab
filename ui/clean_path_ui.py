@@ -1,9 +1,12 @@
 """Unified Full Swing Wheel (1-Plane & 2-Plane), X-Pattern Ground Pressure & Clean Path Clubhead Ribbon Tracker."""
 from __future__ import annotations
 
+import os
+
 import cv2
 import streamlit as st
 
+from lab import ai_coach as AC
 from lab import biometrics as B
 from lab import club_path_tracker as CPT
 from ui.motion_studio import swing_wheel_xpattern_html
@@ -90,10 +93,19 @@ def render_clean_path_tab(profile: B.DominanceProfile, max_level: int) -> None:
         _sync_preset_sliders()
     if "use_demo_clip" not in st.session_state:
         st.session_state["use_demo_clip"] = False
+    if "coach_previous_cue" not in st.session_state:
+        st.session_state["coach_previous_cue"] = ""
+    if "coach_last_review" not in st.session_state:
+        st.session_state["coach_last_review"] = ""
+    if "coach_last_timestamps" not in st.session_state:
+        st.session_state["coach_last_timestamps"] = []
+    if "coach_swing_count" not in st.session_state:
+        st.session_state["coach_swing_count"] = 0
 
-    st.subheader(":material/sports_golf: Full Swing Wheel, X-Pattern & Clean Path Tracker")
+    st.subheader(":material/sports_golf: Plain-English Swing Coach & Clean Path Tracker")
     st.caption(
-        "One unified visual unit — zero confusing stick figures. Learn the 360° Swing Wheel, Single vs Two-Plane Slot & X-Pattern Footwork below, then align the Swing Wheel directly over your neon-tape swing video."
+        "Escape the YouTube swing-tip wormhole. Upload one 5-second clip, get 1 plain-English fix + 1 finish feel, "
+        "hit 5 balls, and upload Swing #2 to see if it worked. Zero textbook jargon. Zero generic video links."
     )
 
     # --- SECTION 1: Dominance Wiring + Visual Swing Wheel & X-Pattern Guide ---
@@ -119,8 +131,58 @@ def render_clean_path_tab(profile: B.DominanceProfile, max_level: int) -> None:
         )
 
     # --- SECTION 2: Unified Clean Path Video Tracker + Alignable Swing Wheel Overlay ---
-    st.markdown("### :material/videocam: Align Swing Wheel to Your Swing Video (Clean Path Neon-Tape Tracker)")
+    st.markdown("### :material/videocam: Align Swing Wheel to Your Swing Video & Plain-English AI Coach")
     with st.container(border=True):
+        # 4 Quick Context Inputs right above the video uploader
+        st.markdown("#### 🎯 Quick Swing Context (Feeds Your Plain-English AI Coach)")
+        q1, q2, q3 = st.columns(3)
+        coach_club = q1.selectbox(
+            "Club",
+            options=list(AC.CLUB_OPTIONS),
+            index=2,
+            key="coach_club",
+            help="Club hit in this clip so the coach matches expected swing shape and ball flight.",
+        )
+        coach_camera = (
+            q2.segmented_control(
+                "Camera Angle",
+                options=list(AC.CAMERA_ANGLE_OPTIONS),
+                default="Down-the-Line",
+                key="coach_camera",
+                help="Down-the-Line checks path & posture; Face-On checks coil, weight shift & low point.",
+            )
+            or "Down-the-Line"
+        )
+        coach_miss = q3.selectbox(
+            "What's your usual miss?",
+            options=list(AC.TYPICAL_MISS_OPTIONS),
+            index=len(AC.TYPICAL_MISS_OPTIONS) - 1,
+            key="coach_miss",
+            help="Pick the miss that ruins your scorecard so the coach connects the root cause straight to your ball flight.",
+        )
+
+        n1, n2 = st.columns(2)
+        coach_body_notes = n1.text_input(
+            "Body Notes / Current Focus (optional)",
+            placeholder="e.g., stiff back, trying to turn past 90° and just commit to the finish",
+            key="coach_body_notes",
+            help="Any stiffness or feel you're working on right now.",
+        )
+        coach_prev_cue = n2.text_input(
+            "Compare vs. Previous Cue (Swing #2 Loop)",
+            key="coach_previous_cue",
+            placeholder="Auto-fills after Swing #1 when you click 'Use this cue for Swing #2'",
+            help="Paste or auto-fill your cue from Swing #1 so the coach checks if that exact move changed on Swing #2.",
+        )
+
+        with st.expander("📱 5-Second Phone Filming Tip", expanded=False):
+            st.markdown(
+                "- **Camera spot:** Waist height straight behind your hands (**Down-the-Line**) or facing your chest (**Face-On**).\n"
+                "- **Clip length:** 5–8 seconds covering one single swing (our motion detector automatically locks onto your swing).\n"
+                "- **Framing:** Keep your full body, feet, and clubhead inside the frame from address to finish."
+            )
+
+        st.divider()
         c_up, c_demo = st.columns([3, 1], vertical_alignment="bottom")
         with c_up:
             uploaded_video = st.file_uploader(
@@ -422,6 +484,100 @@ def render_clean_path_tab(profile: B.DominanceProfile, max_level: int) -> None:
                     icon=":material/image:",
                     width="stretch",
                     key="dl_arc_png",
+                )
+
+        # --- Plain-English AI Golf Coach Review Card (Mobile-Ready 5 Sections + Swing #2 Loop) ---
+        st.markdown("### 🏌️ Plain-English AI Coach Review")
+        with st.container(border=True):
+            coach_ctx = AC.SwingContext(
+                club=coach_club,
+                camera_angle=coach_camera,
+                typical_miss=coach_miss,
+                body_notes=coach_body_notes,
+                previous_cue=coach_prev_cue,
+                swing_side=profile.swing_side,
+                dominant_hand=profile.dominant_hand,
+                dominant_eye=profile.dominant_eye,
+                archetype=profile.archetype,
+                wheel_mode=wheel_mode,
+                wheel_fit_pct=result.wheel_fit_pct,
+                wheel_fit_summary=result.wheel_fit_summary,
+                tracked_frames=result.detected_frames,
+                total_frames=result.total_frames,
+            )
+
+            api_key = (os.environ.get("GEMINI_API_KEY") or "").strip()
+            if not api_key:
+                try:
+                    api_key = str(st.secrets.get("GEMINI_API_KEY", "")).strip()
+                except Exception:
+                    api_key = ""
+
+            a1, a2 = st.columns([2.2, 1.3], vertical_alignment="center")
+            primary_btn_label = (
+                "⚡ Check Swing #2 Against This Cue"
+                if coach_prev_cue.strip()
+                else "⚡ Analyze My Swing"
+            )
+            run_coach_btn = a1.button(
+                primary_btn_label,
+                type="primary",
+                width="stretch",
+                key="btn_run_ai_coach",
+            )
+            if st.session_state["coach_last_review"]:
+                extracted_cue = AC.extract_cues_from_review(st.session_state["coach_last_review"])
+                if a2.button(
+                    "🔁 Use this cue for Swing #2",
+                    width="stretch",
+                    key="btn_use_cue_swing2",
+                    help="Pre-fills 'Compare vs. Previous Cue' above so you can hit 5 balls and upload Swing #2.",
+                ):
+                    st.session_state["coach_previous_cue"] = extracted_cue
+                    st.rerun()
+
+            if run_coach_btn:
+                if not api_key:
+                    st.warning(
+                        "Set `GEMINI_API_KEY` in your PowerShell environment (`$env:GEMINI_API_KEY='...'`) "
+                        "or `.streamlit/secrets.toml` to run live AI video coaching."
+                    )
+                else:
+                    with st.spinner("Extracting key swing frames & reviewing your move (zero jargon)..."):
+                        try:
+                            review_md, ts_list = AC.analyze_swing_with_gemini(
+                                active_video_bytes,
+                                coach_ctx,
+                                api_key=api_key,
+                            )
+                            st.session_state["coach_last_review"] = review_md
+                            st.session_state["coach_last_timestamps"] = ts_list
+                            st.session_state["coach_swing_count"] = int(st.session_state["coach_swing_count"]) + 1
+                            st.rerun()
+                        except Exception as exc:
+                            st.error(f"Coach review failed: {exc}")
+
+            if st.session_state["coach_last_review"]:
+                swing_num = max(1, int(st.session_state["coach_swing_count"]))
+                ts_vals = st.session_state.get("coach_last_timestamps") or []
+                ts_note = f" · Frames: {', '.join(f'{t:.2f}s' for t in ts_vals)}" if ts_vals else ""
+                st.caption(
+                    f"**Swing #{swing_num}** · {coach_club} · {coach_camera} · Miss: {coach_miss}{ts_note}"
+                )
+                sections = AC.parse_coach_sections(st.session_state["coach_last_review"])
+                for idx_s, (heading, body) in enumerate(sections):
+                    if idx_s == 1:
+                        st.success(f"**{heading}**\n\n{body}")
+                    elif idx_s in (2, 3):
+                        st.info(f"**{heading}**\n\n{body}")
+                    else:
+                        with st.container(border=True):
+                            st.markdown(f"**{heading}**")
+                            st.markdown(body)
+            else:
+                st.caption(
+                    "Set your **Club, Camera Angle & Typical Miss** above, then tap **Get Plain-English Coach Review** "
+                    "for 1 root cause, 1 backswing cue, 1 finish feel, and a 5-ball test (under 280 words, zero jargon)."
                 )
 
     # --- SECTION 3: Progression Cues, 4-Point Check & Remote Coaching Card ---

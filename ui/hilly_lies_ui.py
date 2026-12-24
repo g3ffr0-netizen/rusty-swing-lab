@@ -171,12 +171,34 @@ def _hilly_lie_svg_html(plan: HL.HillyLiePlan) -> str:
 """
 
 
-def render_hilly_lies_tab(profile: B.DominanceProfile) -> None:
-    """Render the interactive Mangrove Mountain Hilly Lies Aim & Setup Lab."""
-    st.subheader("⛰️ Mangrove Mountain Hilly Lies Lab")
+_LIE_LEVEL_GUIDES = {
+    0: (
+        "Level 0 · First-Timer Survival Rule",
+        "Choke down 1 inch, take a smooth 3/4 swing, and just advance the ball back onto flat fairway — zero hero shots from steep slopes.",
+    ),
+    1: (
+        "Level 1 · Breaking 100 Slope Rule",
+        "Tilt your shoulders to match the hill, take 1 extra club uphill (1 less downhill), and aim 10m away from the low side of the slope.",
+    ),
+    2: (
+        "Level 2 · Breaking 90 Curve & Low-Point Control",
+        "Pick an exact start line on the Aim Map below and commit to swinging with the slope so gravity brings the ball back toward the target.",
+    ),
+    3: (
+        "Level 3 · Tour Trajectory & Spin Control",
+        "Control flight on downhill lies with 3/4 tempo and a lower finish; hold posture on steep sidehill lies to shape predictable approach curves.",
+    ),
+}
+
+
+def render_hilly_lies_tab(profile: B.DominanceProfile, max_level: int = 0) -> None:
+    """Render the interactive Tricky & Sloped Lies Aim & Setup Lab."""
+    st.subheader("⛰️ Tricky & Sloped Lies Lab")
     st.caption(
         f"Zero guesswork on uneven fairways — tailored automatically for your **{profile.swing_side}-Handed** swing."
     )
+    lvl_title, lvl_tip = _LIE_LEVEL_GUIDES.get(int(max_level), _LIE_LEVEL_GUIDES[0])
+    st.info(f"**{lvl_title}:** {lvl_tip}")
 
     with st.container(border=True):
         lie_choice = (
@@ -245,7 +267,7 @@ def render_hilly_lies_tab(profile: B.DominanceProfile) -> None:
             )
 
     with st.container(border=True):
-        st.markdown(f"### :material/table_chart: All 4 Mangrove Slopes at a Glance ({profile.swing_side}-Handed)")
+        st.markdown(f"### :material/table_chart: All 4 Sloped Lies at a Glance ({profile.swing_side}-Handed)")
         rows = HL.all_lies_quick_table(profile.swing_side)
         col_table = {k: [r[k] for r in rows] for k in rows[0]}
         st.table(
@@ -256,9 +278,9 @@ def render_hilly_lies_tab(profile: B.DominanceProfile) -> None:
 
         pocket_txt = HL.format_pocket_slope_card(profile.swing_side)
         st.download_button(
-            "Download Mangrove Hilly Lies Pocket Card (.txt)",
+            "Download Tricky Lies Pocket Card (.txt)",
             data=pocket_txt.encode("utf-8"),
-            file_name=f"mangrove_hilly_lies_{profile.swing_side.lower()}_handed.txt",
+            file_name=f"tricky_lies_{profile.swing_side.lower()}_handed.txt",
             mime="text/plain",
             icon=":material/download:",
             width="stretch",

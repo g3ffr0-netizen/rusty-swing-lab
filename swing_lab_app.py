@@ -1,4 +1,4 @@
-"""Brad's Swing Lab — Beginner to Advanced Golf Studio (Swing Wheel & Clean Path, Hilly Lies, Mind Coach, Chipping & Putting)."""
+"""Swing Lab — Plain-English Golf Coach (First-Timer to Tour across 5 Unified Labs)."""
 from __future__ import annotations
 
 import streamlit as st
@@ -10,29 +10,30 @@ from ui.mental_builder import render_mental_builder_tab
 from ui.short_game_ui import render_chipping_tab, render_putting_tab
 
 st.set_page_config(
-    page_title="Brad's Swing Lab · Swing Wheel & Clean Path Studio",
+    page_title="Swing Lab — Plain-English Golf Coach · First-Timer to Tour",
     page_icon="⛳",
     layout="wide",
 )
 
 LEVEL_LABELS = {
-    0: "Level 0 · First-Timer (Beginner)",
-    1: "Level 1 · Foundations",
-    2: "Level 2 · X-Force & Whip",
-    3: "Level 3 · Tour Post-Up (Advanced)",
+    0: "Level 0 · First-Timer (Noob)",
+    1: "Level 1 · Breaking 100",
+    2: "Level 2 · Breaking 90",
+    3: "Level 3 · Tour",
 }
 
 with st.sidebar:
-    st.header("⛳ Brad's Swing Lab")
-    st.caption("Mangrove Mountain Pro Training Studio — Beginner to Advanced.")
+    st.header("⛳ Swing Lab")
+    st.caption("Plain-English Golf Coach · First-Timer to Tour.")
 
     max_level = int(
         st.select_slider(
             "Progression Level",
             options=[0, 1, 2, 3],
-            value=2,
+            value=0,
             format_func=lambda v: LEVEL_LABELS[v],
             key="lab_level",
+            help="Every tab adapts to your level: First-Timer → Breaking 100 → Breaking 90 → Tour.",
         )
     )
 
@@ -62,18 +63,18 @@ with st.sidebar:
         title=profile.archetype,
     )
 
-st.title("⛳ Brad's Swing Lab")
+st.title("⛳ Swing Lab — Plain-English Golf Coach")
 st.caption(
-    f"Active Profile: **{LEVEL_LABELS[max_level]}** · {profile.swing_side} Swing · {profile.dominant_hand} Hand · {profile.dominant_eye} Eye"
+    f"Active Level: **{LEVEL_LABELS[max_level]}** · {profile.swing_side} Swing · {profile.dominant_hand} Hand · {profile.dominant_eye} Eye"
 )
 
 tab_swing, tab_hills, tab_mind, tab_chip, tab_putt = st.tabs(
     [
-        "🎯 Full Swing Wheel & Clean Path",
-        "⛰️ Hilly Lies (Mangrove)",
-        "🧠 Mind Coach & Routine Builder",
-        "⛳ Chipping Lab",
-        "🕳️ Putting Lab",
+        "🎯 Full Swing",
+        "⛰️ Tricky Lies",
+        "🧠 Mind Coach",
+        "⛳ Chipping",
+        "🕳️ Putting",
     ]
 )
 
@@ -81,10 +82,10 @@ with tab_swing:
     render_clean_path_tab(profile, max_level)
 
 with tab_hills:
-    render_hilly_lies_tab(profile)
+    render_hilly_lies_tab(profile, max_level)
 
 with tab_mind:
-    render_mental_builder_tab(profile)
+    render_mental_builder_tab(profile, max_level)
 
 with tab_chip:
     render_chipping_tab(profile, max_level)

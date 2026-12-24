@@ -355,12 +355,34 @@ updateRoutineStatus();
 </html>"""
 
 
-def render_mental_builder_tab(profile: B.DominanceProfile) -> None:
+_MIND_LEVEL_GUIDES = {
+    0: (
+        "Level 0 · First-Timer 5-Second Flush",
+        "Topped a tee shot or chunked a chip? Laugh it off, take one 4-second exhale, pick a huge safe target, and swing free — forget the scorecard.",
+    ),
+    1: (
+        "Level 1 · Breaking 100 One-Cue Rule",
+        "Do all your club and target thinking behind the ball, then step in with ONE plain body feel and zero mechanical swing thoughts.",
+    ),
+    2: (
+        "Level 2 · Breaking 90 Routine Commitment",
+        "Lock your Think Box → Cross-the-Line trigger → Play Box on every shot and track your 18-hole commitment percentage below.",
+    ),
+    3: (
+        "Level 3 · Tour Pressure Execution",
+        "Treat a clutch tee shot or 6-footer identically to a range ball — aim for 90%+ routine commitment and grade process over outcome.",
+    ),
+}
+
+
+def render_mental_builder_tab(profile: B.DominanceProfile, max_level: int = 0) -> None:
     """Render Pre-Shot Routine Builder, interactive Mental Coach & Routine Commitment Tracker."""
     st.subheader("🧠 Mind Coach & Pre-Shot Routine Builder")
     st.caption(
         "Build a repeatable Think Box -> Cross the Line -> Play Box routine so pressure never steals your swing."
     )
+    lvl_title, lvl_tip = _MIND_LEVEL_GUIDES.get(int(max_level), _MIND_LEVEL_GUIDES[0])
+    st.info(f"**{lvl_title}:** {lvl_tip}")
 
     with st.container(border=True):
         st.markdown("### 1. Build Your Pre-Shot Routine")

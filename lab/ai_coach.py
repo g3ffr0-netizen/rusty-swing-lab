@@ -1,0 +1,416 @@
+"""Plain-English AI Golf Swing Coach for Rusty's Swing Lab.
+
+Extracts key video frames via OpenCV and sends them with objective Swing Wheel /
+dominance context to Gemini Vision using the zero-jargon COACH_SYSTEM_PROMPT.
+"""
+from __future__ import annotations
+
+import base64
+import json
+import os
+import re
+import tempfile
+import urllib.error
+import urllib.request
+from dataclasses import dataclass
+from typing import Any, Dict, List, Optional, Sequence, Tuple
+
+import cv2
+import numpy as np
+
+DEFAULT_GEMINI_MODEL = "gemini-2.5-flash"
+
+CLUB_OPTIONS: Tuple[str, ...] = (
+    "Driver",
+    "Fairway / Hybrid",
+    "Mid Iron",
+    "Wedge",
+    "Putter",
+)
+
+CAMERA_ANGLE_OPTIONS: Tuple[str, ...] = (
+    "Down-the-Line",
+    "Face-On",
+)
+
+TYPICAL_MISS_OPTIONS: Tuple[str, ...] = (
+    "Banana slice into the trees (wild curve away)",
+    "Topping / thinning it along the ground",
+    "Chunking / hitting fat behind the ball",
+    "Dead pull / snap-hook",
+    "Shank / toe-ball (all over the face)",
+    "Weak contact / losing distance",
+    "Just checking my swing (no specific miss)",
+)
+
+COACH_SYSTEM_PROMPT = """You are an elite, plain-speaking golf coach reviewing a golfer's phone video in the Golf Lab app. Your job is to give immediate, actionable feedback they can test on the very next ball — never a textbook lecture and never generic links or "go watch YouTube" advice.
+
+CORE COACHING RULES:
+1. FIND THE FIRST DOMINO: Most swing flaws are rescue moves caused by an earlier issue (for example, standing up before impact is usually a rescue move for a steep downswing or an incomplete shoulder turn). Identify the ONE root cause that fixes the chain reaction. Ignore secondary symptoms.
+2. ZERO JARGON: Never use clinical buzzwords like "early extension", "casting", "over the top", "shallowing", "supination", "lag", "kinematic sequence", or "loss of posture". Translate every concept into plain body feels:
+   - Instead of "early extension" -> "standing up before impact / hips pushing toward the ball"
+   - Instead of "over the top" -> "throwing your hands out toward the ball from the top"
+   - Instead of "sway" -> "sliding sideways off the ball instead of winding into your back hip"
+   - Instead of "casting" -> "throwing the clubhead too early from the top"
+   - Instead of "lack of depth" -> "arms lifting up instead of turning your back to the target"
+3. PROTECT WHAT WORKS: Always point out 1 solid thing they should NOT change (e.g., grip, ground pressure, tempo, balance) so they don't break a good habit while fixing another.
+4. TWO THOUGHTS MAX: A golfer's head must stay clear over the ball. Give ONLY:
+   - One simple Backswing Cue (how to coil/load to the top)
+   - One simple Finish Feel (how to unwind to a balanced finish so the ball just gets in the way)
+5. BE HONEST ABOUT THE CAMERA: Only coach what is clearly visible. If it's a Down-the-Line clip, don't guess lateral head sway. If it's Face-On, don't guess swing plane. If motion blur hides the clubface, say so briefly and coach the body motion instead.
+6. CLOSE THE LOOP: Never tell the user to look up drills online. Give one concrete 5-ball feel drill they can do right now in the backyard or on the range, and tell them exactly what visual checkpoint to look for on their next clip.
+
+OUTPUT FORMAT (keep the entire response under 280 words, crisp and scannable):
+
+### 1. What's Actually Happening
+2–3 plain-English sentences naming the ONE root cause and explaining how it connects to their miss (including any timestamp or phase like "mid-backswing" or "just before impact").
+
+### 2. Keep This (Don't Touch It)
+1–2 sentences on what looks genuinely strong in this swing.
+
+### 3. Your 1 Backswing Cue
+**The Feel:** [One vivid, memorable body feel — e.g., "Turn your back past 90° to the ball while keeping weight braced on the inside of your trail foot."]
+**Why it works:** [1 short sentence.]
+
+### 4. Your 1 Finish Feel
+**The Feel:** [One athletic finish target — e.g., "Pull your lead hip back toward an imaginary wall behind you and hold a balanced belt-buckle-to-target finish — let the ball just get in the way."]
+**Why it works:** [1 short sentence.]
+
+### 5. Your 5-Ball Test (Before Your Next Upload)
+A single 2-step rehearsal + swing drill (3 slow pump rehearsals, then 5 balls). End with 1 short question asking how the strike felt or inviting them to upload Swing #2 so you can check if that exact move changed."""
+
+
+@dataclass(frozen=True)
+class SwingContext:
+    club: str = "Mid Iron"
+    camera_angle: str = "Down-the-Line"
+    typical_miss: str = "Just checking my swing (no specific miss)"
+    body_notes: str = ""
+    previous_cue: str = ""
+    swing_side: str = "Right"
+    dominant_hand: str = "Left"
+    dominant_eye: str = "Left"
+    archetype: str = ""
+    wheel_mode: str = ""
+    wheel_fit_pct: Optional[float] = None
+    wheel_fit_summary: str = ""
+    tracked_frames: int = 0
+    total_frames: int = 0
+
+
+def build_swing_user_prompt(ctx: SwingContext, frame_timestamps_s: Sequence[float] = ()) -> str:
+    """Build the structured user prompt combining golfer context and objective lab metrics."""
+    lines = [
+        "GOLFER SWING CONTEXT:",
+        f"- Club: {ctx.club}",
+        f"- Camera Angle: {ctx.camera_angle} (strictly respect camera-angle visibility limits)",
+        f"- Typical Miss / Ball Flight: {ctx.typical_miss}",
+        f"- Golfer Wiring: {ctx.swing_side}-handed swing · {ctx.dominant_hand} dominant hand · {ctx.dominant_eye} dominant eye"
+        + (f" ({ctx.archetype})" if ctx.archetype else ""),
+    ]
+    if ctx.body_notes.strip():
+        lines.append(f"- Golfer's Body Notes / Current Focus: {ctx.body_notes.strip()}")
+    if ctx.previous_cue.strip():
+        lines.append(
+            f"- SWING #2 CHECK — Previous Cue Being Tested: {ctx.previous_cue.strip()} "
+            "(Explicitly state in Section 1 whether this move visibly improved compared to the cue.)"
+        )
+
+    # Objective lab measurements kept as background context only (coach must still output zero jargon)
+    bg_notes: List[str] = []
+    if ctx.wheel_mode:
+        bg_notes.append(f"Overlay mode: {ctx.wheel_mode}")
+    if ctx.wheel_fit_pct is not None:
+        bg_notes.append(f"Clubhead-to-wheel/slot fit: {ctx.wheel_fit_pct:.0f}%")
+    if ctx.wheel_fit_summary:
+        bg_notes.append(f"Tracker summary: {ctx.wheel_fit_summary}")
+    if ctx.total_frames > 0:
+        bg_notes.append(f"Clubhead tape tracked on {ctx.tracked_frames}/{ctx.total_frames} frames")
+    if frame_timestamps_s:
+        ts_str = ", ".join(f"{t:.2f}s" for t in frame_timestamps_s)
+        bg_notes.append(f"Attached chronological keyframes ({len(frame_timestamps_s)} frames): {ts_str}")
+
+    if bg_notes:
+        lines.append("")
+        lines.append("OBJECTIVE LAB CONTEXT (background reference only — translate into plain body feels, zero jargon):")
+        for note in bg_notes:
+            lines.append(f"- {note}")
+
+    lines.append("")
+    lines.append(
+        "Review the attached swing keyframes in chronological order and respond using the exact 5-section format under 280 words."
+    )
+    return "\n".join(lines)
+
+
+def _find_active_swing_window(
+    motion_scores: np.ndarray,
+    fps: float,
+    num_frames: int,
+    buffer_sec: float = 0.6,
+) -> Tuple[int, int]:
+    """Locate [start_idx, end_idx] around the peak swing motion burst, or full clip if flat."""
+    n = len(motion_scores)
+    if n <= 1:
+        return 0, max(0, n - 1)
+
+    kernel_w = min(5, max(1, n))
+    kernel = np.ones(kernel_w, dtype=float) / float(kernel_w)
+    smoothed = np.convolve(motion_scores, kernel, mode="same")
+
+    peak_val = float(np.max(smoothed))
+    med_val = float(np.median(smoothed))
+    # Flat-motion fallback (static or uniform synthetic clips)
+    if peak_val < 1.5 or (peak_val - med_val) < 0.75:
+        return 0, n - 1
+
+    peak_idx = int(np.argmax(smoothed))
+    thresh = max(1.5, med_val + 0.25 * (peak_val - med_val))
+
+    # Expand contiguously around peak while motion stays active
+    lo = peak_idx
+    while lo > 0 and smoothed[lo - 1] >= thresh:
+        lo -= 1
+    hi = peak_idx
+    while hi < n - 1 and smoothed[hi + 1] >= thresh:
+        hi += 1
+
+    buf = int(round(max(0.2, buffer_sec) * max(1.0, fps)))
+    win_start = max(0, lo - buf)
+    win_end = min(n - 1, hi + buf)
+
+    # Guarantee enough frames for clean sampling when the clip is long enough
+    min_span = min(n - 1, max(num_frames - 1, int(round(1.2 * max(1.0, fps)))))
+    if (win_end - win_start) < min_span:
+        center = (win_start + win_end) // 2
+        half = min_span // 2
+        win_start = max(0, center - half)
+        win_end = min(n - 1, win_start + min_span)
+        win_start = max(0, win_end - min_span)
+
+    return win_start, win_end
+
+
+def extract_keyframes_jpeg(
+    video_bytes: bytes,
+    num_frames: int = 10,
+    max_width: int = 640,
+    jpeg_quality: int = 78,
+) -> Tuple[List[bytes], List[float]]:
+    """Extract evenly spaced JPEG keyframes across the active swing motion window (or full clip if flat)."""
+    if not video_bytes:
+        return [], []
+
+    tmp_path = ""
+    frames_out: List[bytes] = []
+    timestamps_out: List[float] = []
+    try:
+        with tempfile.NamedTemporaryFile(suffix=".mp4", delete=False) as tf:
+            tf.write(video_bytes)
+            tmp_path = tf.name
+
+        cap = cv2.VideoCapture(tmp_path)
+        if not cap.isOpened():
+            return [], []
+
+        fps = float(cap.get(cv2.CAP_PROP_FPS) or 30.0)
+        if fps <= 0.0:
+            fps = 30.0
+        est_total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
+        # Stride long clips (>30s at 30fps) lightly during scan so memory/CPU stay fast
+        scan_stride = max(1, est_total // 900) if est_total > 900 else 1
+
+        scanned_grays: List[np.ndarray] = []
+        scanned_frame_indices: List[int] = []
+        frame_idx = 0
+        while True:
+            ok, frame = cap.read()
+            if not ok or frame is None:
+                break
+            if frame_idx % scan_stride == 0:
+                small_gray = cv2.cvtColor(
+                    cv2.resize(frame, (96, 54), interpolation=cv2.INTER_AREA),
+                    cv2.COLOR_BGR2GRAY,
+                )
+                scanned_grays.append(small_gray)
+                scanned_frame_indices.append(frame_idx)
+            frame_idx += 1
+
+        n_scanned = len(scanned_grays)
+        if n_scanned == 0:
+            cap.release()
+            return [], []
+
+        motion = np.zeros(n_scanned, dtype=float)
+        for i in range(1, n_scanned):
+            motion[i] = float(
+                np.mean(np.abs(scanned_grays[i].astype(np.float32) - scanned_grays[i - 1].astype(np.float32)))
+            )
+
+        eff_fps = fps / float(scan_stride)
+        win_lo, win_hi = _find_active_swing_window(motion, fps=eff_fps, num_frames=num_frames, buffer_sec=0.6)
+        start_f = scanned_frame_indices[win_lo]
+        end_f = scanned_frame_indices[win_hi]
+
+        span_count = max(1, end_f - start_f + 1)
+        count = max(1, min(num_frames, span_count))
+        if count == 1:
+            target_indices = [start_f]
+        else:
+            target_indices = sorted(
+                {start_f + int(round(i * (end_f - start_f) / (count - 1))) for i in range(count)}
+            )
+
+        for idx in target_indices:
+            cap.set(cv2.CAP_PROP_POS_FRAMES, idx)
+            ok, frame = cap.read()
+            if not ok or frame is None:
+                continue
+            h, w = frame.shape[:2]
+            if w > max_width and max_width > 0:
+                scale = max_width / float(w)
+                frame = cv2.resize(frame, (max_width, max(1, int(round(h * scale)))), interpolation=cv2.INTER_AREA)
+            ok_enc, buf = cv2.imencode(".jpg", frame, [int(cv2.IMWRITE_JPEG_QUALITY), int(jpeg_quality)])
+            if ok_enc:
+                frames_out.append(buf.tobytes())
+                timestamps_out.append(round(idx / fps, 2))
+        cap.release()
+    finally:
+        if tmp_path and os.path.exists(tmp_path):
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
+    return frames_out, timestamps_out
+
+
+def parse_coach_sections(review_md: str) -> List[Tuple[str, str]]:
+    """Split a 5-section coaching markdown response into [(heading, body), ...] for clean mobile cards."""
+    text = (review_md or "").strip()
+    if not text:
+        return []
+    matches = list(re.finditer(r"^###\s+(.+)$", text, flags=re.MULTILINE))
+    if not matches:
+        return [("Coach Review", text)]
+    sections: List[Tuple[str, str]] = []
+    for i, m in enumerate(matches):
+        heading = m.group(1).strip()
+        start = m.end()
+        end = matches[i + 1].start() if i + 1 < len(matches) else len(text)
+        body = text[start:end].strip()
+        if body:
+            sections.append((heading, body))
+    return sections
+
+
+def extract_cues_from_review(review_md: str) -> str:
+    """Extract Backswing Cue + Finish Feel into a compact 1-line string for Swing #2 comparison."""
+    sections = parse_coach_sections(review_md)
+    backswing = ""
+    finish = ""
+    for heading, body in sections:
+        h_low = heading.lower()
+        feel_match = re.search(r"\*\*The Feel:\*\*\s*(.+)", body, flags=re.IGNORECASE)
+        feel_text = feel_match.group(1).strip() if feel_match else body.splitlines()[0].strip()
+        if "backswing" in h_low:
+            backswing = feel_text
+        elif "finish" in h_low:
+            finish = feel_text
+
+    parts = []
+    if backswing:
+        parts.append(f"Backswing: {backswing}")
+    if finish:
+        parts.append(f"Finish: {finish}")
+    if parts:
+        return " | ".join(parts)
+    # Fallback to first non-empty line
+    for line in (review_md or "").splitlines():
+        clean = line.strip().lstrip("#").strip()
+        if clean:
+            return clean[:180]
+    return ""
+
+
+def analyze_swing_with_gemini(
+    video_bytes: bytes,
+    ctx: SwingContext,
+    *,
+    api_key: str,
+    model: Optional[str] = None,
+    num_frames: int = 10,
+) -> Tuple[str, List[float]]:
+    """Send extracted keyframes + COACH_SYSTEM_PROMPT + user context to Gemini Vision."""
+    key = (api_key or "").strip()
+    if not key:
+        raise ValueError("Missing GEMINI_API_KEY. Add it to your environment or Streamlit secrets.")
+
+    frames_jpg, timestamps_s = extract_keyframes_jpeg(video_bytes, num_frames=num_frames)
+    if not frames_jpg:
+        raise RuntimeError("Could not extract video frames from this clip. Try an H.264 MP4/MOV file.")
+
+    user_prompt = build_swing_user_prompt(ctx, frame_timestamps_s=timestamps_s)
+    model_name = (model or os.environ.get("GEMINI_MODEL") or DEFAULT_GEMINI_MODEL).strip() or DEFAULT_GEMINI_MODEL
+
+    # Prefer google-genai SDK when installed; fall back to stdlib REST API cleanly
+    try:
+        from google import genai  # type: ignore
+        from google.genai import types  # type: ignore
+
+        client = genai.Client(api_key=key)
+        contents: List[Any] = [user_prompt]
+        for jpg in frames_jpg:
+            contents.append(types.Part.from_bytes(data=jpg, mime_type="image/jpeg"))
+        resp = client.models.generate_content(
+            model=model_name,
+            contents=contents,
+            config=types.GenerateContentConfig(
+                system_instruction=COACH_SYSTEM_PROMPT,
+                temperature=0.35,
+            ),
+        )
+        text = (getattr(resp, "text", "") or "").strip()
+        if not text:
+            raise RuntimeError("Gemini returned an empty response.")
+        return text, timestamps_s
+    except ImportError:
+        pass
+
+    # Pure-stdlib Gemini REST fallback (zero extra pip dependencies required)
+    parts: List[Dict[str, Any]] = [{"text": user_prompt}]
+    for jpg in frames_jpg:
+        parts.append(
+            {
+                "inline_data": {
+                    "mime_type": "image/jpeg",
+                    "data": base64.b64encode(jpg).decode("ascii"),
+                }
+            }
+        )
+    payload = {
+        "system_instruction": {"parts": [{"text": COACH_SYSTEM_PROMPT}]},
+        "contents": [{"role": "user", "parts": parts}],
+        "generationConfig": {"temperature": 0.35},
+    }
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={key}"
+    req = urllib.request.Request(
+        url,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=45) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        err_body = exc.read().decode("utf-8", errors="replace")[:300]
+        raise RuntimeError(f"Gemini API HTTP {exc.code}: {err_body}") from exc
+
+    candidates = data.get("candidates") or []
+    if not candidates:
+        raise RuntimeError("Gemini returned no coaching candidates.")
+    text_parts = [p.get("text", "") for p in (candidates[0].get("content", {}).get("parts") or []) if p.get("text")]
+    review_text = "\n".join(text_parts).strip()
+    if not review_text:
+        raise RuntimeError("Gemini returned an empty coaching response.")
+    return review_text, timestamps_s
