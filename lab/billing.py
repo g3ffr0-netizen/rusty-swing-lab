@@ -258,7 +258,7 @@ def create_monthly_payment_link(
     currency: str = "aud",
     product_name: str = "Swing Lab Pro — Monthly",
     product_description: str = (
-        "Unlimited AI Swing #1 -> #2 reviews, all 4 levels across 5 golf labs, "
+        "Unlimited AI Swing #1 to #2 reviews, all 4 levels across 5 golf labs, "
         "and Saved Swings Locker. Cancel anytime."
     ),
 ) -> dict[str, Any]:
