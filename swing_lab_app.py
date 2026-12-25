@@ -6,7 +6,13 @@ import os
 
 import streamlit as st
 
+from lab import billing as BL
 from lab import biometrics as B
+from ui.billing_ui import (
+    handle_stripe_checkout_redirect,
+    render_sidebar_membership,
+    render_upgrade_callout,
+)
 from ui.clean_path_ui import render_clean_path_tab
 from ui.hilly_lies_ui import render_hilly_lies_tab
 from ui.mental_builder import render_mental_builder_tab
@@ -60,6 +66,13 @@ def _enforce_beta_password_gate() -> None:
 
 _enforce_beta_password_gate()
 
+try:
+    billing_cfg = BL.load_billing_config(st.secrets)
+except Exception:
+    billing_cfg = BL.load_billing_config(None)
+
+handle_stripe_checkout_redirect(billing_cfg)
+
 LEVEL_LABELS = {
     0: "Level 0 · First-Timer (Noob)",
     1: "Level 1 · Breaking 100",
@@ -108,10 +121,22 @@ with st.sidebar:
         title=profile.archetype,
     )
 
+    is_pro_member = render_sidebar_membership(billing_cfg)
+
+effective_level = max_level
+if billing_cfg.enabled and not is_pro_member and max_level >= 2:
+    effective_level = 1
+
 st.title("⛳ Swing Lab — Plain-English Golf Coach")
 st.caption(
-    f"Active Level: **{LEVEL_LABELS[max_level]}** · {profile.swing_side} Swing · {profile.dominant_hand} Hand · {profile.dominant_eye} Eye"
+    f"Active Level: **{LEVEL_LABELS[effective_level]}** · {profile.swing_side} Swing · {profile.dominant_hand} Hand · {profile.dominant_eye} Eye"
 )
+
+if billing_cfg.enabled and not is_pro_member and max_level >= 2:
+    render_upgrade_callout(
+        billing_cfg,
+        reason=f"**{LEVEL_LABELS[max_level]}** is part of **Swing Lab Pro**. Previewing Level 1 until you upgrade or sign in.",
+    )
 
 tab_swing, tab_hills, tab_mind, tab_chip, tab_putt = st.tabs(
     [
@@ -124,16 +149,22 @@ tab_swing, tab_hills, tab_mind, tab_chip, tab_putt = st.tabs(
 )
 
 with tab_swing:
-    render_clean_path_tab(profile, max_level)
+    render_clean_path_tab(profile, effective_level, billing_cfg=billing_cfg, is_pro_member=is_pro_member)
 
 with tab_hills:
-    render_hilly_lies_tab(profile, max_level)
+    render_hilly_lies_tab(profile, effective_level)
 
 with tab_mind:
-    render_mental_builder_tab(profile, max_level)
+    render_mental_builder_tab(profile, effective_level)
 
 with tab_chip:
-    render_chipping_tab(profile, max_level)
+    render_chipping_tab(profile, effective_level)
 
 with tab_putt:
-    render_putting_tab(profile, max_level)
+    render_putting_tab(profile, effective_level)
+
+st.divider()
+st.caption(
+    "Swing Lab · Independent AI golf coaching & practice tool (general coaching guidance only). "
+    "Subscriptions can be managed or cancelled anytime via the Stripe Billing Portal."
+)

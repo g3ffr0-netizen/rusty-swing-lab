@@ -7,8 +7,11 @@ import cv2
 import streamlit as st
 
 from lab import ai_coach as AC
+from lab import billing as BL
 from lab import biometrics as B
 from lab import club_path_tracker as CPT
+from lab import swing_locker as SL
+from ui.billing_ui import render_upgrade_callout
 from ui.mental_builder import render_active_mind_cue
 from ui.motion_studio import swing_wheel_xpattern_html
 
@@ -94,7 +97,13 @@ def _cached_track_video(
     )
 
 
-def render_clean_path_tab(profile: B.DominanceProfile, max_level: int) -> None:
+def render_clean_path_tab(
+    profile: B.DominanceProfile,
+    max_level: int,
+    *,
+    billing_cfg: BL.BillingConfig | None = None,
+    is_pro_member: bool = True,
+) -> None:
     """Render the Instant Plain-English AI Swing Coach hero + optional Neon-Tape Swing Wheel tracker."""
     if "tape_preset" not in st.session_state:
         st.session_state["tape_preset"] = "Neon Green"
@@ -119,6 +128,8 @@ def render_clean_path_tab(profile: B.DominanceProfile, max_level: int) -> None:
         st.session_state["coach_swing1_tempo"] = None
     if "coach_swing1_clip" not in st.session_state:
         st.session_state["coach_swing1_clip"] = ""
+    if "saved_swings_locker" not in st.session_state:
+        st.session_state["saved_swings_locker"] = []
 
     st.subheader(":material/sports_golf: Instant AI Swing Coach")
     st.caption(
@@ -448,7 +459,19 @@ def render_clean_path_tab(profile: B.DominanceProfile, max_level: int) -> None:
                     st.rerun()
 
             if run_coach_btn:
-                if not api_key:
+                allowed, block_msg = BL.can_run_ai_review(
+                    billing_enabled=bool(billing_cfg and billing_cfg.enabled),
+                    is_pro=is_pro_member,
+                    reviews_used=int(st.session_state.get("coach_swing_count", 0)),
+                    free_limit=billing_cfg.free_ai_reviews if billing_cfg else BL.DEFAULT_FREE_AI_REVIEWS,
+                    pro_cap=billing_cfg.pro_session_cap if billing_cfg else BL.DEFAULT_PRO_SESSION_CAP,
+                )
+                if not allowed:
+                    if billing_cfg and billing_cfg.enabled and not is_pro_member:
+                        render_upgrade_callout(billing_cfg, reason=block_msg)
+                    else:
+                        st.warning(block_msg)
+                elif not api_key:
                     st.warning(
                         "Set `GEMINI_API_KEY` in your environment (`$env:GEMINI_API_KEY='...'`) "
                         "or `.streamlit/secrets.toml` to run live AI video coaching."
@@ -467,6 +490,23 @@ def render_clean_path_tab(profile: B.DominanceProfile, max_level: int) -> None:
                             st.session_state["coach_last_review"] = review_md
                             st.session_state["coach_last_timestamps"] = ts_list
                             st.session_state["coach_swing_count"] = int(st.session_state["coach_swing_count"]) + 1
+                            auto_entry = SL.build_swing_entry(
+                                clip_name=active_clip_label,
+                                club=coach_club,
+                                camera_angle=coach_camera,
+                                typical_miss=coach_miss,
+                                review_md=review_md,
+                                cue_summary=AC.extract_cues_from_review(review_md),
+                                tempo_ratio=motion_stats.tempo_ratio if motion_stats is not None else None,
+                                swing_window_s=motion_stats.swing_window_s if motion_stats is not None else None,
+                                phase_jpgs=cur_phase_jpgs,
+                                phase_timestamps=cur_phase_ts,
+                                phase_labels=cur_phase_lbls,
+                            )
+                            st.session_state["saved_swings_locker"] = SL.append_saved_swing(
+                                st.session_state["saved_swings_locker"],
+                                auto_entry,
+                            )
                             st.rerun()
                         except Exception as exc:
                             st.error(f"Coach review failed: {exc}")
@@ -489,7 +529,8 @@ def render_clean_path_tab(profile: B.DominanceProfile, max_level: int) -> None:
                             st.markdown(f"**{heading}**")
                             st.markdown(body)
 
-                st.download_button(
+                dl_c1, dl_c2 = st.columns(2)
+                dl_c1.download_button(
                     "📥 Download Range Practice Card (.txt)",
                     data=st.session_state["coach_last_review"].encode("utf-8"),
                     file_name=f"swing_lab_review_swing{swing_num}.txt",
@@ -497,10 +538,98 @@ def render_clean_path_tab(profile: B.DominanceProfile, max_level: int) -> None:
                     width="stretch",
                     key="dl_ai_practice_card",
                 )
+                dl_c2.download_button(
+                    "💾 Save Swing Journal (.json)",
+                    data=SL.export_journal_json(st.session_state["saved_swings_locker"]).encode("utf-8"),
+                    file_name="swing_lab_saved_swings.json",
+                    mime="application/json",
+                    width="stretch",
+                    key="dl_saved_swings_inline",
+                )
             else:
                 st.caption(
                     "Tap **Analyze My Swing** above for 1 root cause, 1 backswing cue, 1 finish feel, and a 5-ball drill (under 280 words, zero jargon)."
                 )
+
+    # --- SECTION 2B: My Saved Swings Locker (History + Portable iPhone Files Backup/Restore) ---
+    locker_items: list[dict] = st.session_state.get("saved_swings_locker") or []
+    with st.expander(f"🗂️ My Saved Swings Locker ({len(locker_items)} saved)", expanded=False):
+        st.caption(
+            "Every AI swing review saves automatically here with your 4-phase keyframe strip and tempo. "
+            "Export your `.json` journal to iPhone Files / Downloads anytime and restore it on your next range session to track progress."
+        )
+        lk_c1, lk_c2 = st.columns([1.2, 1.8], vertical_alignment="bottom")
+        with lk_c1:
+            if locker_items:
+                st.download_button(
+                    "📥 Export All Saved Swings (.json)",
+                    data=SL.export_journal_json(locker_items).encode("utf-8"),
+                    file_name="swing_lab_saved_swings.json",
+                    mime="application/json",
+                    width="stretch",
+                    key="dl_locker_export",
+                )
+            else:
+                st.info("Analyze a swing above or restore a `.json` journal to fill your locker.")
+        with lk_c2:
+            up_journal = st.file_uploader(
+                "Restore Saved Swings Journal (.json)",
+                type=["json"],
+                key="upload_swing_journal",
+            )
+            if up_journal is not None:
+                try:
+                    restored = SL.import_journal_json(up_journal.getvalue().decode("utf-8"))
+                    if st.button(
+                        f"Load {len(restored)} saved swing(s) into Locker",
+                        type="primary",
+                        width="stretch",
+                        key="btn_apply_journal",
+                    ):
+                        merged = list(locker_items)
+                        for item in reversed(restored):
+                            merged = SL.append_saved_swing(merged, item)
+                        st.session_state["saved_swings_locker"] = merged
+                        st.toast(f"Restored {len(restored)} saved swing(s)!")
+                        st.rerun()
+                except Exception as exc:
+                    st.error(f"Could not read Swing Lab journal: {exc}")
+
+        for idx_l, item in enumerate(locker_items):
+            tempo_lbl = f" · Tempo {item['tempo_ratio']:.1f}:1" if item.get("tempo_ratio") is not None else ""
+            with st.container(border=True):
+                h1, h2 = st.columns([2.6, 1.4], vertical_alignment="center")
+                h1.markdown(
+                    f"**{item['club']}** ({item['camera_angle']}{tempo_lbl}) — `{item['clip_name']}`  \n"
+                    f"*{item['saved_at']}*"
+                )
+                if h2.button(
+                    "🆚 Compare as Swing #1",
+                    width="stretch",
+                    key=f"btn_cmp_saved_{idx_l}",
+                    help="Loads this saved swing's 4-phase strip & cue as Swing #1 (Before) so you can compare your next clip against it.",
+                ):
+                    p_jpgs, p_ts, p_lbls = SL.entry_phase_bytes(item)
+                    st.session_state["coach_swing1_frames"] = p_jpgs
+                    st.session_state["coach_swing1_timestamps"] = p_ts
+                    st.session_state["coach_swing1_labels"] = p_lbls
+                    st.session_state["coach_swing1_tempo"] = item.get("tempo_ratio")
+                    st.session_state["coach_swing1_clip"] = f"{item['club']} ({item['saved_at']})"
+                    if item.get("cue_summary"):
+                        st.session_state["coach_previous_cue"] = item["cue_summary"]
+                    st.toast("Loaded saved swing as Swing #1 (Before)!")
+                    st.rerun()
+
+                p_jpgs, p_ts, p_lbls = SL.entry_phase_bytes(item)
+                if p_jpgs:
+                    t_cols = st.columns(len(p_jpgs))
+                    for tc, jb, tv, lb in zip(t_cols, p_jpgs, p_ts, p_lbls):
+                        tc.image(jb, caption=f"{lb} ({tv:.2f}s)", width="stretch")
+                if item.get("cue_summary"):
+                    st.caption(f"**Saved Cue:** {item['cue_summary']}")
+                if item.get("review_md"):
+                    with st.expander("View saved AI coaching notes", expanded=False):
+                        st.markdown(item["review_md"])
 
     # --- SECTION 3: Visual Swing Wheel Reference, Feel Cues & 4-Point Self-Check ---
     unlocked = B.get_lessons_by_level(max_level=int(max_level), include_beginner=True)
