@@ -1,4 +1,4 @@
-"""Streamlit UI components for Swing Lab Pro Billing, Member Sign-In & Upgrade Cards."""
+"""Streamlit UI components for Swing Lab Pro Billing, ?checkout=success Return, Member Sign-In & Live Billing Portal."""
 from __future__ import annotations
 
 import streamlit as st
@@ -6,16 +6,66 @@ import streamlit as st
 from lab import billing as BL
 
 
+def _query_param_str(name: str) -> str:
+    raw = st.query_params.get(name)
+    if isinstance(raw, list):
+        return str(raw[0] or "").strip() if raw else ""
+    return str(raw or "").strip()
+
+
+def _unlock_pro_via_email_or_vip(raw_input: str, cfg: BL.BillingConfig) -> tuple[bool, str]:
+    """Verify VIP code or active/trialing Stripe recurring subscription by email."""
+    raw = (raw_input or "").strip()
+    if BL.verify_vip_code(raw, cfg.vip_codes):
+        st.session_state["is_pro_member"] = True
+        st.session_state["pro_member_email"] = "VIP Member"
+        st.session_state["pro_customer_id"] = ""
+        st.session_state["checkout_success_banner"] = False
+        return True, "VIP Pass unlocked!"
+
+    if not cfg.stripe_secret_key:
+        return False, "Stripe verification key is not configured yet."
+
+    sub_info = BL.check_active_subscription_by_email(raw, cfg.stripe_secret_key)
+    if not sub_info["active"]:
+        return False, "No active or trialing Swing Lab Pro subscription found for that email."
+
+    if cfg.otp_enabled:
+        code, exp = BL.generate_otp_code()
+        BL.send_otp_email_resend(
+            sub_info["email"],
+            code,
+            cfg.resend_api_key,
+            cfg.resend_from_email,
+        )
+        st.session_state["pending_otp_code"] = code
+        st.session_state["pending_otp_exp"] = exp
+        st.session_state["pending_otp_email"] = sub_info["email"]
+        st.session_state["pending_otp_customer_id"] = sub_info.get("customer_id", "")
+        return False, "OTP_SENT"
+
+    st.session_state["is_pro_member"] = True
+    st.session_state["pro_member_email"] = sub_info["email"]
+    st.session_state["pro_customer_id"] = sub_info.get("customer_id", "")
+    st.session_state["checkout_success_banner"] = False
+    return True, "Swing Lab Pro unlocked!"
+
+
 def handle_stripe_checkout_redirect(cfg: BL.BillingConfig) -> None:
-    """Detect ?session_id=cs_... after Stripe Checkout and unlock Swing Lab Pro automatically."""
-    if not cfg.enabled or not cfg.stripe_secret_key:
+    """Handle both ?checkout=success and ?session_id=cs_... returns from Stripe Checkout."""
+    if not cfg.enabled:
         return
-    raw_sid = st.query_params.get("session_id")
-    if isinstance(raw_sid, list):
-        session_id = str(raw_sid[0] or "").strip() if raw_sid else ""
-    else:
-        session_id = str(raw_sid or "").strip()
-    if not session_id:
+
+    checkout_flag = _query_param_str("checkout").lower()
+    if checkout_flag == "success":
+        st.session_state["checkout_success_banner"] = True
+        try:
+            del st.query_params["checkout"]
+        except Exception:
+            pass
+
+    session_id = _query_param_str("session_id")
+    if not session_id or not cfg.stripe_secret_key:
         return
     if st.session_state.get("stripe_last_verified_sid") == session_id:
         return
@@ -26,7 +76,9 @@ def handle_stripe_checkout_redirect(cfg: BL.BillingConfig) -> None:
         if res["ok"]:
             st.session_state["is_pro_member"] = True
             st.session_state["pro_member_email"] = res.get("email") or "Pro Member"
+            st.session_state["pro_customer_id"] = res.get("customer_id") or ""
             st.session_state["pro_unlock_source"] = "stripe_checkout"
+            st.session_state["checkout_success_banner"] = False
             st.toast("Welcome to Swing Lab Pro! Unlimited AI reviews & all 4 levels unlocked.")
             try:
                 del st.query_params["session_id"]
@@ -36,6 +88,39 @@ def handle_stripe_checkout_redirect(cfg: BL.BillingConfig) -> None:
             st.warning(f"Payment check pending: {res.get('reason')}")
     except Exception as exc:
         st.error(f"Could not verify Stripe checkout right now: {exc}")
+
+
+def render_checkout_welcome_banner(cfg: BL.BillingConfig, *, is_pro_member: bool) -> None:
+    """Show a clean welcome banner after ?checkout=success prompting email verification to unlock Pro."""
+    if not cfg.enabled or is_pro_member or not st.session_state.get("checkout_success_banner"):
+        return
+
+    with st.container(border=True):
+        st.success(
+            "Thanks for subscribing to **Swing Lab Pro**! Enter the email address you used at checkout below to unlock your Pro account immediately.",
+            title="Welcome to Swing Lab Pro",
+        )
+        with st.form("checkout_welcome_unlock_form"):
+            c1, c2 = st.columns([2.4, 1.2], vertical_alignment="bottom")
+            welcome_email = c1.text_input(
+                "Checkout email",
+                placeholder="you@example.com",
+                key="welcome_checkout_email",
+            )
+            unlock_btn = c2.form_submit_button("Unlock Swing Lab Pro", type="primary", width="stretch")
+
+        if unlock_btn:
+            try:
+                ok, msg = _unlock_pro_via_email_or_vip(welcome_email, cfg)
+                if ok:
+                    st.toast(msg)
+                    st.rerun()
+                elif msg == "OTP_SENT":
+                    st.info("We sent a 6-digit code to your email — enter it in the sidebar Member Sign-In box to finish unlocking.")
+                else:
+                    st.error(msg)
+            except Exception as exc:
+                st.error(f"Could not verify subscription: {exc}")
 
 
 def render_upgrade_callout(cfg: BL.BillingConfig, *, reason: str = "") -> None:
@@ -50,8 +135,8 @@ def render_upgrade_callout(cfg: BL.BillingConfig, *, reason: str = "") -> None:
         st.markdown(
             "- **Unlimited AI Swing #1 → Swing #2** plain-English video reviews\n"
             "- **All 4 Progression Levels** (First-Timer → Breaking 100 → Breaking 90 → Tour)\n"
-            "- **Full Mind Coach** Think/Play Box, Quiet Eye & Round Commitment Tracker\n"
-            "- Cancel anytime in 1 click via the Billing Portal"
+            "- **Saved Swings Locker & Full Mind Coach** Think/Play Box & Quiet Eye\n"
+            "- Cancel anytime in 1 click via Stripe Billing Portal"
         )
         b1, b2 = st.columns(2)
         if cfg.monthly_link:
@@ -63,10 +148,7 @@ def render_upgrade_callout(cfg: BL.BillingConfig, *, reason: str = "") -> None:
 
 
 def render_sidebar_membership(cfg: BL.BillingConfig) -> bool:
-    """Render sidebar Pro status, Member Sign-In, VIP bypass, and Billing Portal link.
-
-    Returns True when the current user has active Pro access (or billing is disabled).
-    """
+    """Render sidebar Pro status, Member Sign-In, VIP bypass, and live Billing Portal session button."""
     if not cfg.enabled:
         return True
 
@@ -74,6 +156,8 @@ def render_sidebar_membership(cfg: BL.BillingConfig) -> bool:
         st.session_state["is_pro_member"] = bool(st.session_state.get("beta_unlocked", False))
     if "pro_member_email" not in st.session_state:
         st.session_state["pro_member_email"] = "Beta VIP" if st.session_state["is_pro_member"] else ""
+    if "pro_customer_id" not in st.session_state:
+        st.session_state["pro_customer_id"] = ""
 
     is_pro = bool(st.session_state["is_pro_member"])
 
@@ -81,15 +165,44 @@ def render_sidebar_membership(cfg: BL.BillingConfig) -> bool:
     with st.container(border=True):
         if is_pro:
             who = st.session_state.get("pro_member_email") or "Pro Member"
+            cust_id = str(st.session_state.get("pro_customer_id") or "").strip()
             mode_tag = " · Sandbox" if cfg.is_sandbox else ""
             st.success(f"Signed in: **{who}**", title=f"Swing Lab Pro Active{mode_tag}")
-            if cfg.portal_url:
+
+            # Live Stripe Billing Portal session for authenticated Stripe customers
+            if cust_id and cfg.stripe_secret_key:
+                if st.button("Manage / Cancel Subscription", width="stretch", key="btn_open_billing_portal"):
+                    try:
+                        portal_res = BL.create_billing_portal_session(
+                            customer_id=cust_id,
+                            return_url=cfg.app_url,
+                            secret_key=cfg.stripe_secret_key,
+                        )
+                        if portal_res["ok"]:
+                            st.session_state["live_billing_portal_url"] = portal_res["url"]
+                        else:
+                            st.warning(portal_res.get("reason") or "Could not open Billing Portal.")
+                    except Exception as exc:
+                        st.error(f"Billing Portal unavailable: {exc}")
+
+                if st.session_state.get("live_billing_portal_url"):
+                    st.link_button(
+                        "Open Stripe Billing Portal",
+                        st.session_state["live_billing_portal_url"],
+                        type="primary",
+                        width="stretch",
+                    )
+            elif cfg.portal_url:
                 st.link_button("Manage / Cancel Subscription", cfg.portal_url, width="stretch")
+
             if st.button("Sign out", width="stretch", key="btn_pro_signout"):
                 st.session_state["is_pro_member"] = False
                 st.session_state["pro_member_email"] = ""
+                st.session_state["pro_customer_id"] = ""
+                st.session_state["live_billing_portal_url"] = ""
                 st.session_state["pending_otp_code"] = ""
                 st.session_state["pending_otp_email"] = ""
+                st.session_state["pending_otp_customer_id"] = ""
                 st.rerun()
         else:
             used = int(st.session_state.get("coach_swing_count", 0))
@@ -101,7 +214,8 @@ def render_sidebar_membership(cfg: BL.BillingConfig) -> bool:
             if cfg.annual_link:
                 st.link_button("Founding Pass — A$49/yr", cfg.annual_link, width="stretch")
 
-            with st.expander("Already a Pro Member? Sign In", expanded=False):
+            auto_open = bool(st.session_state.get("checkout_success_banner") or st.session_state.get("pending_otp_code"))
+            with st.expander("Already a Pro Member? Sign In", expanded=auto_open):
                 with st.form("member_signin_form"):
                     email_in = st.text_input(
                         "Member email (or VIP code)",
@@ -111,39 +225,17 @@ def render_sidebar_membership(cfg: BL.BillingConfig) -> bool:
                     submit_signin = st.form_submit_button("Verify membership", width="stretch")
 
                 if submit_signin:
-                    raw = (email_in or "").strip()
-                    if BL.verify_vip_code(raw, cfg.vip_codes):
-                        st.session_state["is_pro_member"] = True
-                        st.session_state["pro_member_email"] = "VIP Member"
-                        st.toast("VIP Pass unlocked!")
-                        st.rerun()
-                    elif not cfg.stripe_secret_key:
-                        st.error("Stripe verification key is not configured yet.")
-                    else:
-                        try:
-                            sub_info = BL.check_active_subscription_by_email(raw, cfg.stripe_secret_key)
-                            if not sub_info["active"]:
-                                st.error("No active Swing Lab Pro subscription found for that email.")
-                            elif cfg.otp_enabled:
-                                code, exp = BL.generate_otp_code()
-                                BL.send_otp_email_resend(
-                                    sub_info["email"],
-                                    code,
-                                    cfg.resend_api_key,
-                                    cfg.resend_from_email,
-                                )
-                                st.session_state["pending_otp_code"] = code
-                                st.session_state["pending_otp_exp"] = exp
-                                st.session_state["pending_otp_email"] = sub_info["email"]
-                                st.info("We sent a 6-digit code to your email. Enter it below.")
-                            else:
-                                # Direct unlock in Sandbox or when OTP email provider is not yet set
-                                st.session_state["is_pro_member"] = True
-                                st.session_state["pro_member_email"] = sub_info["email"]
-                                st.toast("Swing Lab Pro unlocked!")
-                                st.rerun()
-                        except Exception as exc:
-                            st.error(f"Could not verify subscription: {exc}")
+                    try:
+                        ok, msg = _unlock_pro_via_email_or_vip(email_in, cfg)
+                        if ok:
+                            st.toast(msg)
+                            st.rerun()
+                        elif msg == "OTP_SENT":
+                            st.info("We sent a 6-digit code to your email. Enter it below.")
+                        else:
+                            st.error(msg)
+                    except Exception as exc:
+                        st.error(f"Could not verify subscription: {exc}")
 
                 if st.session_state.get("pending_otp_code"):
                     with st.form("otp_verify_form"):
@@ -158,7 +250,9 @@ def render_sidebar_membership(cfg: BL.BillingConfig) -> bool:
                         if ok:
                             st.session_state["is_pro_member"] = True
                             st.session_state["pro_member_email"] = st.session_state.get("pending_otp_email", "Pro Member")
+                            st.session_state["pro_customer_id"] = st.session_state.get("pending_otp_customer_id", "")
                             st.session_state["pending_otp_code"] = ""
+                            st.session_state["checkout_success_banner"] = False
                             st.toast("Verified! Welcome back to Swing Lab Pro.")
                             st.rerun()
                         else:

@@ -10,6 +10,7 @@ from lab import billing as BL
 from lab import biometrics as B
 from ui.billing_ui import (
     handle_stripe_checkout_redirect,
+    render_checkout_welcome_banner,
     render_sidebar_membership,
     render_upgrade_callout,
 )
@@ -131,6 +132,8 @@ st.title("⛳ Swing Lab — Plain-English Golf Coach")
 st.caption(
     f"Active Level: **{LEVEL_LABELS[effective_level]}** · {profile.swing_side} Swing · {profile.dominant_hand} Hand · {profile.dominant_eye} Eye"
 )
+
+render_checkout_welcome_banner(billing_cfg, is_pro_member=is_pro_member)
 
 if billing_cfg.enabled and not is_pro_member and max_level >= 2:
     render_upgrade_callout(

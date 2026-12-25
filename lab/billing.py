@@ -1,4 +1,4 @@
-"""Stripe Checkout & Subscription Billing Engine for Swing Lab (pure stdlib, zero extra deps)."""
+"""Stripe Checkout, Subscription Verification & Billing Portal Engine (pure stdlib, zero extra deps)."""
 from __future__ import annotations
 
 import base64
@@ -15,6 +15,7 @@ from typing import Any
 
 STRIPE_API_BASE = "https://api.stripe.com/v1"
 RESEND_API_URL = "https://api.resend.com/emails"
+DEFAULT_APP_URL = "https://rusty-swing-lab-n5vxorvhs3jmbhmnj6mwax.streamlit.app/"
 
 DEFAULT_FREE_AI_REVIEWS = 2
 DEFAULT_PRO_SESSION_CAP = 30
@@ -29,6 +30,7 @@ class BillingConfig:
     monthly_link: str = ""
     annual_link: str = ""
     portal_url: str = ""
+    app_url: str = DEFAULT_APP_URL
     resend_api_key: str = ""
     resend_from_email: str = "Swing Lab <noreply@swinglab.golf>"
     vip_codes: tuple[str, ...] = ()
@@ -85,6 +87,7 @@ def load_billing_config(secrets_obj: Any = None) -> BillingConfig:
         monthly_link=_read_setting("STRIPE_MONTHLY_LINK", secrets_obj),
         annual_link=_read_setting("STRIPE_ANNUAL_LINK", secrets_obj),
         portal_url=_read_setting("STRIPE_PORTAL_URL", secrets_obj),
+        app_url=_read_setting("SWING_LAB_APP_URL", secrets_obj) or DEFAULT_APP_URL,
         resend_api_key=_read_setting("RESEND_API_KEY", secrets_obj),
         resend_from_email=_read_setting("RESEND_FROM_EMAIL", secrets_obj) or "Swing Lab <noreply@swinglab.golf>",
         vip_codes=vip_list,
@@ -105,30 +108,47 @@ def verify_vip_code(entered: str, vip_codes: tuple[str, ...]) -> bool:
     return matched
 
 
-def _stripe_get(path: str, secret_key: str, params: dict[str, str] | None = None) -> dict[str, Any]:
-    """Perform an authenticated GET request against the official Stripe REST API."""
+def _stripe_request(
+    method: str,
+    path: str,
+    secret_key: str,
+    params: dict[str, str] | None = None,
+) -> dict[str, Any]:
+    """Perform an authenticated GET or form-encoded POST against the Stripe REST API."""
     if not secret_key:
         raise ValueError("STRIPE_SECRET_KEY is not configured.")
-    query = f"?{urllib.parse.urlencode(params)}" if params else ""
-    url = f"{STRIPE_API_BASE}{path}{query}"
     token = base64.b64encode(f"{secret_key}:".encode("utf-8")).decode("ascii")
-    req = urllib.request.Request(
-        url,
-        headers={
-            "Authorization": f"Basic {token}",
-            "Accept": "application/json",
-            "User-Agent": "SwingLab-Billing/1.0",
-        },
-        method="GET",
-    )
+    headers = {
+        "Authorization": f"Basic {token}",
+        "Accept": "application/json",
+        "User-Agent": "SwingLab-Billing/1.1",
+    }
+    data_bytes: bytes | None = None
+    url = f"{STRIPE_API_BASE}{path}"
+    if method.upper() == "GET":
+        if params:
+            url = f"{url}?{urllib.parse.urlencode(params)}"
+    else:
+        headers["Content-Type"] = "application/x-www-form-urlencoded"
+        data_bytes = urllib.parse.urlencode(params or {}).encode("utf-8")
+
+    req = urllib.request.Request(url, data=data_bytes, headers=headers, method=method.upper())
     try:
         with urllib.request.urlopen(req, timeout=12) as resp:
             return json.loads(resp.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
-        body = exc.read().decode("utf-8", errors="replace")[:300]
+        body = exc.read().decode("utf-8", errors="replace")[:350]
         raise RuntimeError(f"Stripe API HTTP {exc.code}: {body}") from exc
     except urllib.error.URLError as exc:
         raise RuntimeError(f"Network error contacting Stripe: {exc.reason}") from exc
+
+
+def _stripe_get(path: str, secret_key: str, params: dict[str, str] | None = None) -> dict[str, Any]:
+    return _stripe_request("GET", path, secret_key, params=params)
+
+
+def _stripe_post(path: str, secret_key: str, params: dict[str, str] | None = None) -> dict[str, Any]:
+    return _stripe_request("POST", path, secret_key, params=params)
 
 
 def verify_checkout_session(session_id: str, secret_key: str) -> dict[str, Any]:
@@ -140,9 +160,11 @@ def verify_checkout_session(session_id: str, secret_key: str) -> dict[str, Any]:
     data = _stripe_get(f"/checkout/sessions/{urllib.parse.quote(sid, safe='')}", secret_key)
     payment_status = str(data.get("payment_status") or "").lower()
     status = str(data.get("status") or "").lower()
+    mode = str(data.get("mode") or "").lower()
     customer_details = data.get("customer_details") or {}
     email = str(customer_details.get("email") or data.get("customer_email") or "").strip().lower()
     customer_id = str(data.get("customer") or "").strip()
+    subscription_id = str(data.get("subscription") or "").strip()
 
     is_paid = payment_status in ("paid", "no_payment_required") and status == "complete"
     if not is_paid:
@@ -152,17 +174,25 @@ def verify_checkout_session(session_id: str, secret_key: str) -> dict[str, Any]:
             "customer_id": customer_id,
             "reason": f"Checkout status is '{status}' / payment '{payment_status}'.",
         }
+    if mode == "subscription" and not subscription_id:
+        return {
+            "ok": False,
+            "email": email,
+            "customer_id": customer_id,
+            "reason": "Subscription checkout has not created an active subscription yet.",
+        }
     return {
         "ok": True,
         "email": email,
         "customer_id": customer_id,
+        "subscription_id": subscription_id,
         "plan": "Swing Lab Pro",
         "reason": "Verified paid Stripe Checkout session.",
     }
 
 
 def check_active_subscription_by_email(email: str, secret_key: str) -> dict[str, Any]:
-    """Look up a member's email in Stripe and confirm an active or trialing subscription."""
+    """Look up a member's email in Stripe and confirm an active or trialing recurring subscription."""
     clean_email = (email or "").strip().lower()
     if not clean_email or "@" not in clean_email:
         return {"active": False, "email": clean_email, "customer_id": "", "status": "invalid_email"}
@@ -197,6 +227,95 @@ def check_active_subscription_by_email(email: str, secret_key: str) -> dict[str,
     return {"active": False, "email": clean_email, "customer_id": "", "status": latest_status}
 
 
+def create_billing_portal_session(
+    customer_id: str,
+    return_url: str,
+    secret_key: str,
+) -> dict[str, Any]:
+    """Create a live Stripe Billing Portal session URL for an authenticated Stripe customer."""
+    cid = (customer_id or "").strip()
+    if not cid or not cid.startswith("cus_"):
+        return {"ok": False, "url": "", "reason": "Valid Stripe customer_id (cus_...) is required."}
+    data = _stripe_post(
+        "/billing_portal/sessions",
+        secret_key,
+        params={
+            "customer": cid,
+            "return_url": (return_url or DEFAULT_APP_URL).strip(),
+        },
+    )
+    portal_url = str(data.get("url") or "").strip()
+    if not portal_url:
+        return {"ok": False, "url": "", "reason": "Stripe did not return a Billing Portal URL."}
+    return {"ok": True, "url": portal_url, "session_id": str(data.get("id") or ""), "reason": "OK"}
+
+
+def create_monthly_payment_link(
+    secret_key: str,
+    *,
+    return_url: str = "https://rusty-swing-lab-n5vxorvhs3jmbhmnj6mwax.streamlit.app/?checkout=success",
+    unit_amount_cents: int = 800,
+    currency: str = "aud",
+    product_name: str = "Swing Lab Pro — Monthly",
+    product_description: str = (
+        "Unlimited AI Swing #1 -> #2 reviews, all 4 levels across 5 golf labs, "
+        "and Saved Swings Locker. Cancel anytime."
+    ),
+) -> dict[str, Any]:
+    """Create a clean recurring Stripe Product, Price (A$8/mo), and Card+ApplePay/Link Payment Link."""
+    prod = _stripe_post(
+        "/products",
+        secret_key,
+        params={
+            "name": product_name,
+            "description": product_description,
+        },
+    )
+    prod_id = str(prod.get("id") or "")
+
+    price = _stripe_post(
+        "/prices",
+        secret_key,
+        params={
+            "product": prod_id,
+            "currency": currency.lower(),
+            "unit_amount": str(int(unit_amount_cents)),
+            "recurring[interval]": "month",
+        },
+    )
+    price_id = str(price.get("id") or "")
+
+    base_params = {
+        "line_items[0][price]": price_id,
+        "line_items[0][quantity]": "1",
+        "after_completion[type]": "redirect",
+        "after_completion[redirect][url]": return_url,
+    }
+
+    # Prefer ["card", "link"] (keeps Card + Apple Pay + Link, drops Zip/Klarna/WeChat Pay);
+    # fall back cleanly to ["card"] if Link is not enabled in the sandbox.
+    try:
+        link_params = dict(base_params)
+        link_params["payment_method_types[0]"] = "card"
+        link_params["payment_method_types[1]"] = "link"
+        plink = _stripe_post("/payment_links", secret_key, params=link_params)
+        methods_used = ["card", "link"]
+    except RuntimeError:
+        link_params = dict(base_params)
+        link_params["payment_method_types[0]"] = "card"
+        plink = _stripe_post("/payment_links", secret_key, params=link_params)
+        methods_used = ["card"]
+
+    return {
+        "product_id": prod_id,
+        "price_id": price_id,
+        "payment_link_id": str(plink.get("id") or ""),
+        "url": str(plink.get("url") or ""),
+        "payment_method_types": methods_used,
+        "return_url": return_url,
+    }
+
+
 def generate_otp_code() -> tuple[str, float]:
     """Generate a cryptographically random 6-digit login code and expiration timestamp."""
     code = f"{secrets.randbelow(1_000_000):06d}"
@@ -229,7 +348,7 @@ def send_otp_email_resend(to_email: str, code: str, api_key: str, from_email: st
         headers={
             "Authorization": f"Bearer {api_key}",
             "Content-Type": "application/json",
-            "User-Agent": "SwingLab-Billing/1.0",
+            "User-Agent": "SwingLab-Billing/1.1",
         },
         method="POST",
     )

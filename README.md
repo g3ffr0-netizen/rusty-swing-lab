@@ -27,9 +27,9 @@ py -3.15 -m unittest discover -s tests -v
 - **Repository:** `g3ffr0-netizen/rusty-swing-lab` (`main`, `/Dockerfile`)
 - **Core env vars:** `GEMINI_API_KEY` (live `gemini-3.5-flash-lite` AI video coaching) and optional `APP_PASSWORD` (beta invite gate; disabled when unset).
 - **Optional Stripe Billing env vars (`lab/billing.py` — disabled when unset):**
-  - `STRIPE_SECRET_KEY`: Stripe Sandbox (`sk_test_...`) or Live (`sk_live_...`) secret key for verifying `?session_id=` checkouts and active member subscriptions.
-  - `STRIPE_MONTHLY_LINK` & `STRIPE_ANNUAL_LINK`: Hosted Stripe Payment Links (e.g. A$8/mo and A$49/yr Founding Golfer).
-  - `STRIPE_PORTAL_URL`: Stripe Customer Billing Portal URL for 1-click self-serve cancellation.
+  - `STRIPE_SECRET_KEY`: Stripe Sandbox (`sk_test_...`) or Live (`sk_live_...`) secret key for verifying active/trialing recurring subscriptions and generating live Stripe Billing Portal sessions.
+  - `STRIPE_MONTHLY_LINK` & `STRIPE_ANNUAL_LINK`: Hosted Stripe recurring Payment Links (generate a clean Card+Apple Pay/Link monthly link via `py -3.15 scripts/create_stripe_payment_link.py`).
+  - `STRIPE_PORTAL_URL`: Optional static fallback Billing Portal link (live customer-specific Billing Portal sessions are created automatically when `STRIPE_SECRET_KEY` is set).
   - `PRO_VIP_CODES`: Optional comma-separated complimentary VIP/tester codes.
   - `RESEND_API_KEY` & `RESEND_FROM_EMAIL`: Optional 6-digit email OTP verification for returning Pro members.
 - **Saved Swings Locker (`lab/swing_locker.py`):** Every AI review saves automatically with its 4-phase keyframe strip and tempo, can be loaded back as Swing #1 for side-by-side comparison, and exports/restores via portable `.json` journal files.
